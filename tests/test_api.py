@@ -1,0 +1,70 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app, get_translator
+from app.translators import Translation, TranslationError
+
+
+class FakeTranslator:
+    name = "fake"
+
+    def __init__(self, result=None, error=False):
+        self.result, self.error = result, error
+
+    async def translate(self, text):
+        if self.error:
+            raise TranslationError("down")
+        return self.result
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def use(translator):
+    app.dependency_overrides[get_translator] = lambda: translator
+
+
+def test_translate_returns_phonetics_and_alignment(client):
+    # "Bom dia" -> "Good morning", com alinhamento Bom->Good, dia->morning
+    use(FakeTranslator(Translation("Good morning", "fake", [((0, 3), (0, 4)), ((4, 7), (5, 12))])))
+    r = client.post("/api/translate", json={"text": "Bom dia"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["translation"] == "Good morning"
+    assert [w["pt"] for w in data["words"]] == ["Bom", "dia"]
+    assert data["ipa"] == "ɡʊd ˈmɔɹnɪŋ"
+    assert data["pron"] == "gúd MÓR-ning"
+    assert data["unknown"] == []
+
+
+def test_unknown_words_are_reported(client):
+    use(FakeTranslator(Translation("Hello Zxqvworld", "fake")))
+    data = client.post("/api/translate", json={"text": "Olá"}).json()
+    assert data["unknown"] == ["Zxqvworld"]
+    assert data["words"][1]["ipa"] is None
+
+
+def test_provider_failure_returns_502(client):
+    use(FakeTranslator(error=True))
+    assert client.post("/api/translate", json={"text": "oi"}).status_code == 502
+
+
+def test_validation_rejects_long_text(client):
+    assert client.post("/api/translate", json={"text": "a" * 301}).status_code == 422
+
+
+def test_rate_limit(client):
+    use(FakeTranslator(Translation("Hi", "fake")))
+    client.app.state.limiter.per_minute = 2
+    codes = [client.post("/api/translate", json={"text": "oi"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_health_and_static_page(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    assert "Tradutor fonético" in client.get("/").text

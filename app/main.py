@@ -1,0 +1,179 @@
+"""API e frontend do Tradutor Fonético.
+
+    POST /api/translate  {"text": "bom dia"}  -> tradução + IPA + pronúncia
+    GET  /api/health                          -> status e provedor em uso
+    GET  /                                     -> página web (app/static)
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app import phonetics
+from app.translators import (
+    AzureTranslator,
+    CachedTranslator,
+    FallbackTranslator,
+    MyMemoryTranslator,
+    Translation,
+    TranslationError,
+    Translator,
+)
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("tradutor")
+
+MAX_CHARS = 300
+
+
+# ---------- modelos (contrato da API) ----------
+
+class TranslateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_CHARS, examples=["Bom dia, tudo bem?"])
+
+
+class WordOut(BaseModel):
+    en: str
+    pt: str | None = Field(None, description="Trecho em português alinhado (só com Azure)")
+    ipa: str | None = None
+    pron: str | None = None
+
+
+class TranslateResponse(BaseModel):
+    source: str
+    translation: str
+    provider: str
+    ipa: str
+    pron: str
+    words: list[WordOut]
+    unknown: list[str] = Field(description="Palavras fora do CMUdict, sem fonética")
+
+
+# ---------- montagem da resposta ----------
+
+def build_response(source: str, tr: Translation) -> TranslateResponse:
+    words: list[WordOut] = []
+    unknown: list[str] = []
+    for word, start, end in phonetics.tokenize(tr.text):
+        info = phonetics.lookup(word)
+        if info is None:
+            unknown.append(word)
+        pt_parts = [
+            source[s0:s1]
+            for (s0, s1), (t0, t1) in tr.alignment
+            if t0 < end and start < t1  # o trecho em inglês se sobrepõe à palavra
+        ]
+        words.append(WordOut(
+            en=word,
+            pt=" ".join(dict.fromkeys(pt_parts)) or None,
+            ipa=info.ipa if info else None,
+            pron=info.pron if info else None,
+        ))
+
+    return TranslateResponse(
+        source=source,
+        translation=tr.text,
+        provider=tr.provider,
+        ipa=" ".join(w.ipa or "?" for w in words),
+        pron=" ".join(w.pron or w.en for w in words),
+        words=words,
+        unknown=unknown,
+    )
+
+
+# ---------- limite simples por IP (protege a cota gratuita) ----------
+
+class RateLimiter:
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, key: str) -> bool:
+        now = time.monotonic()
+        hits = self._hits[key]
+        while hits and now - hits[0] > 60:
+            hits.popleft()
+        if len(hits) >= self.per_minute:
+            return False
+        hits.append(now)
+        return True
+
+
+def client_ip(request: Request) -> str:
+    # No Render o app fica atrás de um proxy, que informa o IP real neste cabeçalho.
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "desconhecido"
+
+
+# ---------- ciclo de vida ----------
+
+def build_translator(client: httpx.AsyncClient) -> Translator:
+    fallback = MyMemoryTranslator(client)
+    key = os.getenv("AZURE_TRANSLATOR_KEY", "").strip()
+    if not key:
+        log.info("AZURE_TRANSLATOR_KEY não definida: usando MyMemory")
+        return CachedTranslator(fallback)
+    azure = AzureTranslator(
+        client,
+        key=key,
+        region=os.getenv("AZURE_TRANSLATOR_REGION", "").strip() or None,
+        endpoint=os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com"),
+    )
+    log.info("Usando Azure Translator, com MyMemory de reserva")
+    return CachedTranslator(FallbackTranslator(azure, fallback))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with httpx.AsyncClient(timeout=10) as client:
+        app.state.translator = build_translator(client)
+        app.state.limiter = RateLimiter(int(os.getenv("RATE_LIMIT_PER_MINUTE", "30")))
+        phonetics.lookup("warmup")  # carrega o CMUdict antes da primeira requisição
+        yield
+
+
+app = FastAPI(title="Tradutor Fonético", version="1.0.0", lifespan=lifespan)
+
+
+def get_translator(request: Request) -> Translator:
+    return request.app.state.translator
+
+
+@app.get("/api/health")
+async def health(translator: Translator = Depends(get_translator)):
+    return {"status": "ok", "provider": translator.name}
+
+
+@app.post("/api/translate", response_model=TranslateResponse)
+async def translate(
+    body: TranslateRequest,
+    request: Request,
+    translator: Translator = Depends(get_translator),
+):
+    if not request.app.state.limiter.check(client_ip(request)):
+        raise HTTPException(429, "Muitas traduções seguidas. Espere um minuto.")
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, "Texto vazio.")
+    try:
+        tr = await translator.translate(text)
+    except TranslationError as exc:
+        log.error("Tradução falhou: %s", exc)
+        raise HTTPException(502, "Serviço de tradução indisponível. Tente de novo.") from exc
+    return build_response(text, tr)
+
+
+# Por último: tudo que não é /api vai para os arquivos estáticos.
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

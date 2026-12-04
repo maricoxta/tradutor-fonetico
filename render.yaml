@@ -1,0 +1,16 @@
+# Blueprint do Render: cria o serviço web a partir deste arquivo.
+services:
+  - type: web
+    name: tradutor-fonetico
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: AZURE_TRANSLATOR_KEY
+        sync: false   # segredo: você preenche no painel do Render, nunca no código
+      - key: AZURE_TRANSLATOR_REGION
+        sync: false
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "30"
