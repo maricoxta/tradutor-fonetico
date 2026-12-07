@@ -89,12 +89,19 @@ class MyMemoryTranslator:
     name = "mymemory"
     URL = "https://api.mymemory.translated.net/get"
 
-    def __init__(self, client: httpx.AsyncClient):
+    def __init__(self, client: httpx.AsyncClient, email: str | None = None):
         self._client = client
+        # Sem e-mail, a cota (~5 mil caracteres/dia) é por IP. Em hospedagens com IP
+        # compartilhado (Render), ela costuma já estar esgotada por outros apps -> 429.
+        # Com o parâmetro "de", a cota passa a ser deste e-mail: 50 mil caracteres/dia.
+        self._email = email
 
     async def translate(self, text: str) -> Translation:
+        params = {"q": text, "langpair": "pt-BR|en"}
+        if self._email:
+            params["de"] = self._email
         try:
-            resp = await self._client.get(self.URL, params={"q": text, "langpair": "pt-BR|en"})
+            resp = await self._client.get(self.URL, params=params)
             resp.raise_for_status()
             data = resp.json()
         except (httpx.HTTPError, ValueError) as exc:

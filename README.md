@@ -94,6 +94,7 @@ pytest -q
 | `AZURE_TRANSLATOR_KEY` | não | Chave do recurso Translator. Sem ela, usa a MyMemory. |
 | `AZURE_TRANSLATOR_REGION` | com a chave | Região do recurso (ex.: `brazilsouth`). |
 | `AZURE_TRANSLATOR_ENDPOINT` | não | Padrão: `https://api.cognitive.microsofttranslator.com` |
+| `MYMEMORY_EMAIL` | recomendada sem Azure | E-mail enviado à MyMemory: a cota passa a ser sua (50 mil caracteres/dia) em vez de por IP. Sem ele, em hospedagens com IP compartilhado como o Render, a cota costuma estar esgotada (erro 429). |
 | `RATE_LIMIT_PER_MINUTE` | não | Requisições por IP por minuto (padrão 30). |
 
 ### Criando o Azure Translator gratuito

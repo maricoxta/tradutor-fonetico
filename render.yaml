@@ -12,5 +12,7 @@ services:
         sync: false   # segredo: você preenche no painel do Render, nunca no código
       - key: AZURE_TRANSLATOR_REGION
         sync: false
+      - key: MYMEMORY_EMAIL
+        sync: false   # seu e-mail: aumenta a cota da MyMemory e evita o erro 429
       - key: RATE_LIMIT_PER_MINUTE
         value: "30"

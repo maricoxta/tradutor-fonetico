@@ -120,7 +120,9 @@ def client_ip(request: Request) -> str:
 # ---------- ciclo de vida ----------
 
 def build_translator(client: httpx.AsyncClient) -> Translator:
-    fallback = MyMemoryTranslator(client)
+    email = os.getenv("MYMEMORY_EMAIL", "").strip() or None
+    fallback = MyMemoryTranslator(client, email=email)
+    log.info("MyMemory %s", "com e-mail (cota de 50 mil caracteres/dia)" if email else "anônima (cota por IP)")
     key = os.getenv("AZURE_TRANSLATOR_KEY", "").strip()
     if not key:
         log.info("AZURE_TRANSLATOR_KEY não definida: usando MyMemory")

@@ -94,3 +94,18 @@ def test_cache_avoids_second_call():
 
     run(go())
     assert inner.calls == 1
+
+
+def test_mymemory_sends_email_when_configured():
+    seen = {}
+
+    def handler(request):
+        seen.update(request.url.params)
+        return httpx.Response(200, json={"responseStatus": 200, "responseData": {"translatedText": "Hi"}})
+
+    async def go():
+        async with client_with(handler) as c:
+            return await MyMemoryTranslator(c, email="eu@exemplo.com").translate("Oi")
+
+    assert run(go()).text == "Hi"
+    assert seen["de"] == "eu@exemplo.com"
