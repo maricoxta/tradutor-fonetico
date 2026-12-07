@@ -160,6 +160,7 @@ render.yaml        # deploy
 ## Limitações e próximos passos
 
 - Palavras fora do CMUdict (nomes, gírias) ficam sem fonética e aparecem em `unknown`. Próximo passo: um modelo *grapheme-to-phoneme* (ex.: `g2p_en`) como reserva.
+- **Aprendizado de observabilidade:** a página mostrava o provedor *configurado* como principal (Groq), não o que *respondeu*. Por um tempo, todas as traduções foram feitas pelo Gemini (lento) sem ninguém perceber: o Groq falhava em silêncio porque os nomes de modelos que o código procurava não existiam mais. Só a linha de diagnóstico com provedor e tempo por tradução revelou isso. Hoje a página mostra quem traduziu de fato, e o log lista os modelos disponíveis.
 - **Aprendizado do deploy:** a MyMemory responde `429` para o IP do Render mesmo com e-mail cadastrado. APIs gratuitas sem chave costumam limitar IPs de nuvem, por isso o provedor principal passou a ser o Gemini.
 - Os planos gratuitos do Groq e do Gemini têm limite de requisições por minuto; o cache, a espera de ~1 s antes de traduzir enquanto se digita e o limite por IP ajudam a ficar dentro dele.
 - O cache e o limite por IP ficam em memória, ou seja, valem para uma instância só. Para escalar: Redis.

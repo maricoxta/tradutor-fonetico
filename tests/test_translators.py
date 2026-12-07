@@ -164,13 +164,13 @@ def test_fallback_chain_reports_all_errors():
     assert info.value.reason == "a: resposta inválida · b: resposta inválida"
 
 
-def test_gemini_disables_thinking_and_falls_back_when_refused():
-    bodies = []
+def test_gemini_thinking_ladder_until_accepted():
+    sent = []
 
     def handler(request):
-        body = json.loads(request.content)
-        bodies.append(body)
-        if "thinkingConfig" in body["generationConfig"]:
+        cfg = json.loads(request.content)["generationConfig"].get("thinkingConfig")
+        sent.append(cfg)
+        if cfg is not None and cfg != {"thinkingLevel": "minimal"}:
             return httpx.Response(400, json={"error": {"message": "Unknown field"}})
         answer = '{"translation": "Hi", "pairs": []}'
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": answer}]}}]})
@@ -179,10 +179,28 @@ def test_gemini_disables_thinking_and_falls_back_when_refused():
         async with client_with(handler) as c:
             g = GeminiTranslator(c, "k", model="m")
             await g.translate("Oi")
-            await g.translate("Olá")  # não tenta de novo com thinkingConfig
+            await g.translate("Olá")  # já começa pela opção aceita
 
     run(go())
-    assert [("thinkingConfig" in b["generationConfig"]) for b in bodies] == [True, False, False]
+    assert sent == [{"thinkingBudget": 0}, {"thinkingLevel": "minimal"}, {"thinkingLevel": "minimal"}]
+
+
+def test_gemini_gives_up_thinking_config_when_all_refused():
+    sent = []
+
+    def handler(request):
+        cfg = json.loads(request.content)["generationConfig"].get("thinkingConfig")
+        sent.append(cfg)
+        if cfg is not None:
+            return httpx.Response(400)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"translation": "Hi"}'}]}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            return await GeminiTranslator(c, "k", model="m").translate("Oi")
+
+    assert run(go()).text == "Hi"
+    assert sent[-1] is None and len(sent) == 4
 
 
 def test_gemini_ignores_thought_parts():
@@ -389,3 +407,17 @@ def test_cache_hit_is_flagged():
     first = run(cached.translate("oi"))
     second = run(cached.translate("oi"))
     assert (first.cached, second.cached) == (False, True)
+
+
+
+def test_groq_pick_model_by_family_when_names_change():
+    models = [
+        {"id": "whisper-large-v4"},
+        {"id": "openai/gpt-oss-120b"},
+        {"id": "meta-llama/llama-5-scout-instruct"},
+        {"id": "qwen/qwen4-32b"},
+    ]
+    assert GroqTranslator.pick_model(models) == "meta-llama/llama-5-scout-instruct"
+    assert GroqTranslator.pick_model([{"id": "qwen/qwen4-32b"}, {"id": "openai/gpt-oss-120b"}]) == "openai/gpt-oss-120b"
+    assert GroqTranslator.pick_model([{"id": "novo-modelo-x"}]) == "novo-modelo-x"
+    assert GroqTranslator.pick_model([{"id": "whisper-large-v4"}]) is None

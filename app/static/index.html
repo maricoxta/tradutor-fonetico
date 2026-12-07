@@ -239,6 +239,8 @@ const PROV={groq:'Groq',gemini:'Gemini',mymemory:'MyMemory'};
 const secs=ms=>(ms/1000).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' s';
 function showDiag(r,totalMs){
   // diagnóstico: quem traduziu e onde o tempo foi gasto (servidor x caminho até ele)
+  // o topo mostra quem REALMENTE traduziu (antes mostrava só o primeiro configurado)
+  $('prov').textContent=PROV[r.provider]||r.provider;
   const parts=[PROV[r.provider]||r.provider];
   parts.push(r.cached?'do cache':`servidor ${secs(r.server_ms)}`,`total ${secs(totalMs)}`);
   if(r.skipped&&r.skipped.length)parts.push(r.skipped.join(' · '));
@@ -321,7 +323,7 @@ if(SR){
   };
 }
 
-fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=({groq:'Groq',gemini:'Gemini',mymemory:'MyMemory'})[d.provider]||d.provider}).catch(()=>{$('prov').textContent='offline'});
+fetch('/api/health').then(r=>r.json()).then(()=>{if($('prov').textContent==='…')$('prov').textContent='pronto'}).catch(()=>{$('prov').textContent='offline'});
 applyDir();
 renderHist();
 src.focus();

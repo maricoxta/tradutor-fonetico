@@ -215,9 +215,10 @@ class GeminiTranslator:
         self._headers = {"x-goog-api-key": key}  # chave no cabeçalho, nunca na URL
         self._model = model
         # Modelos "flash" recentes raciocinam antes de responder, o que pode levar
-        # mais de 10 s; para traduzir uma frase isso é desperdício. Pedimos para não
-        # raciocinar e, se o modelo recusar o campo (HTTP 400), paramos de enviá-lo.
-        self._disable_thinking = True
+        # mais de 10 s; para traduzir uma frase isso é desperdício. Cada geração de
+        # modelo aceita um campo diferente para reduzir o raciocínio: tentamos em
+        # ordem e, a cada recusa (HTTP 400), passamos para a próxima opção.
+        self._thinking_step = 0
 
     @staticmethod
     def pick_model(models: list[dict]) -> str | None:
@@ -257,10 +258,18 @@ class GeminiTranslator:
         self._model = chosen
         return chosen
 
+    THINKING_OPTIONS = (
+        {"thinkingBudget": 0},          # Gemini 2.x: sem raciocínio
+        {"thinkingLevel": "minimal"},   # Gemini 3.x: o mínimo possível
+        {"thinkingLevel": "low"},
+        None,                           # nada funcionou: não envia o campo
+    )
+
     def _body(self, text: str, direction: Direction) -> dict:
         config: dict = {"temperature": 0, "responseMimeType": "application/json"}
-        if self._disable_thinking:
-            config["thinkingConfig"] = {"thinkingBudget": 0}
+        thinking = self.THINKING_OPTIONS[self._thinking_step]
+        if thinking:
+            config["thinkingConfig"] = thinking
         return {
             "systemInstruction": {"parts": [{"text": llm_instruction(direction)}]},
             "contents": [{"role": "user", "parts": [{"text": llm_user_message(text)}]}],
@@ -270,9 +279,11 @@ class GeminiTranslator:
     async def _generate(self, model: str, text: str, direction: Direction) -> httpx.Response:
         url = f"{self.BASE}/models/{model}:generateContent"
         resp = await self._client.post(url, headers=self._headers, json=self._body(text, direction), timeout=LLM_TIMEOUT)
-        if resp.status_code == 400 and self._disable_thinking:
-            log.warning("Gemini: o modelo %s recusou thinkingConfig; reenviando sem ele", model)
-            self._disable_thinking = False
+        while resp.status_code == 400 and self.THINKING_OPTIONS[self._thinking_step] is not None:
+            refused = self.THINKING_OPTIONS[self._thinking_step]
+            self._thinking_step += 1
+            log.warning("Gemini: o modelo %s recusou thinkingConfig=%s; tentando %s",
+                        model, refused, self.THINKING_OPTIONS[self._thinking_step])
             resp = await self._client.post(url, headers=self._headers, json=self._body(text, direction), timeout=LLM_TIMEOUT)
         return resp
 
@@ -313,14 +324,22 @@ class GroqTranslator:
         self._headers = {"Authorization": f"Bearer {key}"}
         self._model = model
 
+    # Se nenhum nome tiver "versatile"/"instant" (o Groq renomeia modelos com o
+    # tempo), escolhe por família, na ordem abaixo, em vez de desistir.
+    _FAMILIES = ("llama", "gpt-oss", "qwen", "kimi", "mistral", "gemma")
+
+    @classmethod
+    def chat_models(cls, models: list[dict]) -> list[str]:
+        return sorted(m["id"] for m in models if m.get("active", True) and not cls._SKIP.search(m.get("id", "")))
+
     @classmethod
     def pick_model(cls, models: list[dict]) -> str | None:
-        ids = [m["id"] for m in models if m.get("active", True) and not cls._SKIP.search(m.get("id", ""))]
-        for kind in ("versatile", "instant"):
-            pool = sorted(i for i in ids if kind in i)
+        ids = cls.chat_models(models)
+        for kind in ("versatile", "instant", *cls._FAMILIES):
+            pool = [i for i in ids if kind in i.lower()]
             if pool:
                 return pool[-1]  # ordem alfabética ~ versão mais nova
-        return None
+        return ids[0] if ids else None
 
     async def model(self) -> str:
         if self._model:
@@ -328,9 +347,12 @@ class GroqTranslator:
         try:
             resp = await self._client.get(f"{self.BASE}/models", headers=self._headers)
             resp.raise_for_status()
-            chosen = self.pick_model(resp.json().get("data", []))
+            models = resp.json().get("data", [])
+            chosen = self.pick_model(models)
         except (httpx.HTTPError, ValueError) as exc:
             raise provider_error("Groq (listar modelos)", exc) from exc
+        # Nomes de modelos não são sensíveis; registrá-los permite fixar um em GROQ_MODEL
+        log.info("Groq: modelos de conversa disponíveis: %s", ", ".join(self.chat_models(models)) or "nenhum")
         if not chosen:
             raise TranslationError("Groq: nenhum modelo encontrado; defina GROQ_MODEL", reason="sem modelo disponível")
         log.info("Groq: usando o modelo %s", chosen)
