@@ -24,6 +24,7 @@ from app.translators import (
     AzureTranslator,
     CachedTranslator,
     FallbackTranslator,
+    GeminiTranslator,
     MyMemoryTranslator,
     Translation,
     TranslationError,
@@ -47,7 +48,7 @@ class TranslateRequest(BaseModel):
 
 class WordOut(BaseModel):
     en: str
-    pt: str | None = Field(None, description="Trecho em português alinhado (só com Azure)")
+    pt: str | None = Field(None, description="Trecho em português alinhado (Gemini e Azure)")
     ipa: str | None = None
     pron: str | None = None
 
@@ -123,21 +124,26 @@ def client_ip(request: Request) -> str:
 # ---------- ciclo de vida ----------
 
 def build_translator(client: httpx.AsyncClient) -> Translator:
+    """Monta a cadeia de provedores conforme as chaves configuradas:
+    Gemini -> Azure -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
+    chain: list[Translator] = []
+
+    if gemini_key := os.getenv("GEMINI_API_KEY", "").strip():
+        chain.append(GeminiTranslator(client, gemini_key, os.getenv("GEMINI_MODEL", "").strip() or None))
+
+    if azure_key := os.getenv("AZURE_TRANSLATOR_KEY", "").strip():
+        chain.append(AzureTranslator(
+            client,
+            key=azure_key,
+            region=os.getenv("AZURE_TRANSLATOR_REGION", "").strip() or None,
+            endpoint=os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com"),
+        ))
+
     email = os.getenv("MYMEMORY_EMAIL", "").strip() or None
-    fallback = MyMemoryTranslator(client, email=email)
-    log.info("MyMemory %s", "com e-mail (cota de 50 mil caracteres/dia)" if email else "anônima (cota por IP)")
-    key = os.getenv("AZURE_TRANSLATOR_KEY", "").strip()
-    if not key:
-        log.info("AZURE_TRANSLATOR_KEY não definida: usando MyMemory")
-        return CachedTranslator(fallback)
-    azure = AzureTranslator(
-        client,
-        key=key,
-        region=os.getenv("AZURE_TRANSLATOR_REGION", "").strip() or None,
-        endpoint=os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com"),
-    )
-    log.info("Usando Azure Translator, com MyMemory de reserva")
-    return CachedTranslator(FallbackTranslator(azure, fallback))
+    chain.append(MyMemoryTranslator(client, email=email))
+
+    log.info("Provedores, em ordem: %s", " -> ".join(t.name for t in chain))
+    return CachedTranslator(chain[0] if len(chain) == 1 else FallbackTranslator(*chain))
 
 
 @asynccontextmanager

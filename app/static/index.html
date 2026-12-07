@@ -115,7 +115,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
   </table>
   <h2>Como ler a pronúncia</h2>
   <p class="legend">MAIÚSCULAS = sílaba tônica · <b>rr</b> = h do inglês (<i>house</i>) · <b>r</b> = r do inglês, com a língua enrolada · <b>th</b> = θ, língua entre os dentes, sem voz (<i>think</i>) · <b>dh</b> = ð, o mesmo com voz (<i>this</i>) · <b>ch</b> = como em "chá" · <b>tch</b> = como em "tchau"</p>
-  <p class="small">Fonética gerada offline a partir do CMUdict (inglês americano); a pronúncia aportuguesada é uma aproximação para falantes do Brasil. <a href="/docs">Documentação da API</a> · <a href="https://github.com/maricoxta/tradutor-fonetico">Código no GitHub</a></p>
+  <p class="small">Tradução por IA; fonética gerada offline a partir do CMUdict (inglês americano); a pronúncia aportuguesada é uma aproximação para falantes do Brasil. <a href="/docs">Documentação da API</a> · <a href="https://github.com/maricoxta/tradutor-fonetico">Código no GitHub</a></p>
 </main>
 
 
@@ -180,7 +180,7 @@ async function translate(text){
   }
 }
 
-function onInput(delay=700){
+function onInput(delay=900){
   const v=pt.value;$('count').textContent=`${v.length}/300`;
   clearTimeout(timer);
   if(!v.trim()){if(ctrl)ctrl.abort();reqId++;setStatus('Pronto');return}
@@ -232,7 +232,7 @@ if(SR){
   };
 }
 
-fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=d.provider==='azure'?'Azure Translator':'MyMemory'}).catch(()=>{$('prov').textContent='offline'});
+fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=({gemini:'Gemini',azure:'Azure Translator',mymemory:'MyMemory'})[d.provider]||d.provider}).catch(()=>{$('prov').textContent='offline'});
 renderHist();
 pt.focus();
 }

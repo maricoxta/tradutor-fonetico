@@ -1,5 +1,7 @@
 # Tradutor Fonético 🇧🇷 → 🇺🇸
 
+**🔗 Demo: https://tradutor-fonetico.onrender.com** (plano gratuito: a primeira visita pode levar ~1 min para o servidor acordar)
+
 Traduz português para inglês **enquanto você digita ou fala** e mostra como pronunciar:
 
 | Português | Inglês | IPA | Como se lê |
@@ -7,7 +9,7 @@ Traduz português para inglês **enquanto você digita ou fala** e mostra como p
 | Onde fica o banheiro? | Where is the bathroom? | /wɛɹ ɪz ðə ˈbæˌθɹum/ | uér íz dha BÉ-thrúm |
 | água | water | /ˈwɔtɚ/ | UÓ-ter |
 
-Custo de operação: **zero** (Azure Translator F0 + Render free + CMUdict offline + voz do navegador).
+Custo de operação: **zero** (Gemini API free tier + Render free + CMUdict offline + voz do navegador).
 
 ## Arquitetura
 
@@ -15,8 +17,9 @@ Custo de operação: **zero** (Azure Translator F0 + Render free + CMUdict offli
 flowchart LR
     U[Navegador<br/>texto ou voz] -->|POST /api/translate| A[FastAPI]
     A --> C{Cache LRU}
-    C -->|miss| AZ[Azure Translator<br/>tradução + alinhamento]
-    AZ -. falhou ou sem chave .-> MM[MyMemory<br/>reserva gratuita]
+    C -->|miss| G[Gemini API<br/>tradução + alinhamento]
+    G -. falhou ou sem chave .-> AZ[Azure Translator<br/>opcional]
+    AZ -. falhou ou sem chave .-> MM[MyMemory<br/>reserva sem chave]
     A --> P[Fonética offline<br/>CMUdict → sílabas → IPA + aportuguesado]
     A -->|JSON| U
     U -->|Web Speech API| V[(voz: microfone e áudio)]
@@ -25,16 +28,18 @@ flowchart LR
 **Decisões de engenharia**
 
 - **Tradução por API, fonética offline.** A tradução precisa de um modelo grande, então vai para uma API. Já a fonética é uma *consulta a um dicionário* (CMUdict, 126 mil palavras): determinística, gratuita, sem latência de rede e testável com casos fixos.
-- **Provedores atrás de uma interface (`Translator`).** Azure, MyMemory, fallback e cache são peças que se encaixam (padrão *decorator*). Trocar de provedor não mexe no resto do app.
-- **Alinhamento palavra a palavra.** O Azure devolve quais caracteres do português geraram quais do inglês (`includeAlignment`); é isso que monta a tabela "palavra por palavra".
+- **Provedores atrás de uma interface (`Translator`).** Gemini, Azure, MyMemory, fallback e cache são peças que se encaixam (padrão *decorator*). A cadeia é montada conforme as chaves configuradas, e trocar de provedor não mexe no resto do app.
+- **Modelo descoberto, não fixado.** Sem `GEMINI_MODEL`, o app lista os modelos que a chave pode usar e escolhe um "flash" estável. Nomes de modelos de IA mudam rápido; fixar um no código é uma quebra agendada.
+- **Saída do LLM tratada como dado não confiável.** O texto do usuário vai delimitado e marcado como "só texto a traduzir"; a resposta precisa ser um JSON válido, ou o provedor seguinte da cadeia assume.
+- **Alinhamento palavra a palavra.** O Gemini devolve pares (`["banheiro", "bathroom"]`) que o app converte em posições no texto; o Azure devolve as posições direto (`includeAlignment`). É isso que monta a tabela "palavra por palavra".
 - **Proteção da cota gratuita.** Cache LRU (o mesmo texto não é traduzido duas vezes) e limite de requisições por IP.
 - **Voz sem custo.** Reconhecimento (`SpeechRecognition`) e síntese (`speechSynthesis`) usam as APIs do próprio navegador.
 
 ## Um pouco sobre APIs (o que acontece numa tradução)
 
 1. O navegador envia uma **requisição HTTP POST** para o nosso backend com o corpo `{"text": "Bom dia"}`.
-2. O backend repassa o texto para o Azure, junto com a **chave** (cabeçalho `Ocp-Apim-Subscription-Key`). A chave é a senha que diz ao Azure qual conta usar e cobrar; por isso ela fica **só no servidor**, numa variável de ambiente, e nunca no navegador nem no Git.
-3. O Azure responde com JSON: `[{"translations": [{"text": "Good morning", "alignment": {"proj": "0:2-0:3 4:6-5:11"}}]}]`.
+2. O backend repassa o texto para o Gemini, junto com a **chave** (cabeçalho `x-goog-api-key`). A chave é a senha que diz ao Google qual conta usar; por isso ela fica **só no servidor**, numa variável de ambiente, e nunca no navegador, na URL ou no Git.
+3. O Gemini responde com JSON, e dentro dele vem o texto gerado pelo modelo, que também é um JSON: `{"translation": "Good morning", "pairs": [["Bom", "Good"], ["dia", "morning"]]}`.
 4. O backend junta a fonética e devolve um JSON próprio. O **código de status** HTTP diz o que aconteceu: `200` ok, `422` entrada inválida, `429` muitas requisições, `502` o provedor falhou.
 
 Com o app rodando, a documentação interativa da API fica em **`/docs`**, onde dá para testar cada endpoint pelo navegador.
@@ -91,13 +96,20 @@ pytest -q
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
-| `AZURE_TRANSLATOR_KEY` | não | Chave do recurso Translator. Sem ela, usa a MyMemory. |
+| `GEMINI_API_KEY` | recomendada | Chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey). Provedor principal. |
+| `GEMINI_MODEL` | não | Nome exato do modelo. Vazio = escolha automática de um "flash" estável. |
+| `AZURE_TRANSLATOR_KEY` | não | Chave do recurso Translator (plano F0). Usado se o Gemini falhar ou não estiver configurado. |
 | `AZURE_TRANSLATOR_REGION` | com a chave | Região do recurso (ex.: `brazilsouth`). |
 | `AZURE_TRANSLATOR_ENDPOINT` | não | Padrão: `https://api.cognitive.microsofttranslator.com` |
-| `MYMEMORY_EMAIL` | recomendada sem Azure | E-mail enviado à MyMemory: a cota passa a ser sua (50 mil caracteres/dia) em vez de por IP. Sem ele, em hospedagens com IP compartilhado como o Render, a cota costuma estar esgotada (erro 429). |
+| `MYMEMORY_EMAIL` | não | E-mail enviado à MyMemory para ter cota própria (50 mil caracteres/dia). Útil rodando localmente. |
 | `RATE_LIMIT_PER_MINUTE` | não | Requisições por IP por minuto (padrão 30). |
 
-### Criando o Azure Translator gratuito
+### Criando a chave do Gemini
+
+1. Entre em https://aistudio.google.com/apikey com uma conta Google e clique em **Create API key**.
+2. Copie a chave para `GEMINI_API_KEY` (no `.env` local ou no painel do Render).
+
+### Criando o Azure Translator gratuito (opcional)
 
 1. No portal Azure, crie um recurso **Translator** com o tipo de preço **Free F0** (2 milhões de caracteres/mês).
 2. Em **Keys and Endpoint**, copie a **KEY 1** e a **Location/Region**.
@@ -105,7 +117,7 @@ pytest -q
 ### Deploy no Render
 
 1. No Render, escolha **New → Blueprint** e conecte este repositório; o `render.yaml` cria o serviço.
-2. Preencha `AZURE_TRANSLATOR_KEY` e `AZURE_TRANSLATOR_REGION` quando o Render pedir.
+2. Preencha `GEMINI_API_KEY` quando o Render pedir. Variáveis novas num serviço que já existe são cadastradas em **Environment**.
 
 O plano gratuito "dorme" depois de 15 min sem uso; a primeira visita depois disso leva uns 30 s.
 
@@ -114,7 +126,7 @@ O plano gratuito "dorme" depois de 15 min sem uso; a primeira visita depois diss
 ```
 app/
   main.py          # FastAPI: endpoints, validação, limite por IP, montagem da resposta
-  translators.py   # Azure, MyMemory, fallback e cache
+  translators.py   # Gemini, Azure, MyMemory, fallback e cache
   phonetics.py     # CMUdict → sílabas → IPA e pronúncia aportuguesada
   static/index.html
 tests/             # pytest: fonética, provedores (HTTP simulado) e API
@@ -125,6 +137,8 @@ render.yaml        # deploy
 ## Limitações e próximos passos
 
 - Palavras fora do CMUdict (nomes, gírias) ficam sem fonética e aparecem em `unknown`. Próximo passo: um modelo *grapheme-to-phoneme* (ex.: `g2p_en`) como reserva.
+- **Aprendizado do deploy:** a MyMemory responde `429` para o IP do Render mesmo com e-mail cadastrado. APIs gratuitas sem chave costumam limitar IPs de nuvem, por isso o provedor principal passou a ser o Gemini.
+- O plano gratuito do Gemini tem limite de requisições por minuto; o cache, a espera de ~1 s antes de traduzir enquanto se digita e o limite por IP ajudam a ficar dentro dele.
 - O cache e o limite por IP ficam em memória, ou seja, valem para uma instância só. Para escalar: Redis.
 - O reconhecimento de voz depende do navegador (funciona bem no Chrome e no Edge).
 - Monitoramento das traduções (volume, latência, provedor usado) com logs estruturados seria um bom passo seguinte.
@@ -132,4 +146,4 @@ render.yaml        # deploy
 ## Créditos
 
 - [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) (licença BSD), via o pacote `cmudict`.
-- Tradução: [Azure AI Translator](https://learn.microsoft.com/azure/ai-services/translator/) e [MyMemory](https://mymemory.translated.net/).
+- Tradução: [Gemini API](https://ai.google.dev/gemini-api), [Azure AI Translator](https://learn.microsoft.com/azure/ai-services/translator/) e [MyMemory](https://mymemory.translated.net/).

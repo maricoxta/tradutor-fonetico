@@ -121,3 +121,80 @@ def test_errors_do_not_leak_url_or_email():
     message = str(info.value)
     assert message == "MyMemory: HTTP 429"
     assert "exemplo" not in message and "segredo" not in message
+
+
+# ---------- Gemini ----------
+
+from app.translators import GeminiTranslator, spans_from_pairs  # noqa: E402
+
+
+def test_pick_model_prefers_stable_flash_lite_newest():
+    models = [
+        {"name": "models/gemini-9.0-pro", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3.0-flash-lite-preview", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+    ]
+    assert GeminiTranslator.pick_model(models) == "gemini-2.5-flash-lite"
+
+
+def test_pick_model_falls_back_to_flash():
+    models = [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]
+    assert GeminiTranslator.pick_model(models) == "gemini-2.5-flash"
+
+
+def test_spans_from_pairs_handles_repeated_words():
+    src, tgt = "o gato e o cão", "the cat and the dog"
+    spans = spans_from_pairs(src, tgt, [("o", "the"), ("gato", "cat"), ("e", "and"), ("o", "the"), ("cão", "dog")])
+    assert [(src[a:b], tgt[c:d]) for (a, b), (c, d) in spans] == [
+        ("o", "the"), ("gato", "cat"), ("e", "and"), ("o", "the"), ("cão", "dog")
+    ]
+    assert spans[3] == ((9, 10), (12, 15))  # o segundo "o" e o segundo "the"
+
+
+def test_gemini_discovers_model_and_returns_alignment():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.headers["x-goog-api-key"] == "k"
+        assert "key=" not in str(request.url)  # chave nunca na URL
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}
+            ]})
+        answer = '{"translation": "Good morning", "pairs": [["Bom", "Good"], ["dia", "morning"]]}'
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": answer}]}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            g = GeminiTranslator(c, "k")
+            first = await g.translate("Bom dia")
+            await g.translate("Bom dia")  # o modelo descoberto fica guardado
+            return first
+
+    tr = run(go())
+    assert tr.text == "Good morning" and tr.provider == "gemini"
+    assert tr.alignment == [((0, 3), (0, 4)), ((4, 7), (5, 12))]
+    assert [c.method for c in calls] == ["GET", "POST", "POST"]
+    assert calls[1].url.path.endswith("/models/gemini-2.5-flash:generateContent")
+
+
+def test_gemini_uses_configured_model_and_rejects_bad_json():
+    def handler(request):
+        assert request.method == "POST" and "meu-modelo" in request.url.path
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "não é json"}]}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            await GeminiTranslator(c, "k", model="meu-modelo").translate("oi")
+
+    with pytest.raises(TranslationError):
+        run(go())
+
+
+def test_fallback_chain_reports_all_errors():
+    with pytest.raises(TranslationError) as info:
+        run(FallbackTranslator(Fake("a", fail=True), Fake("b", fail=True)).translate("oi"))
+    assert str(info.value) == "boom; boom"

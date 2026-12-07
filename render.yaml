@@ -8,6 +8,10 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
+      - key: GEMINI_API_KEY
+        sync: false   # chave do Google AI Studio
+      - key: GEMINI_MODEL
+        sync: false   # opcional; vazio = escolha automática
       - key: AZURE_TRANSLATOR_KEY
         sync: false   # segredo: você preenche no painel do Render, nunca no código
       - key: AZURE_TRANSLATOR_REGION
