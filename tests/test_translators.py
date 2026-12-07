@@ -242,3 +242,57 @@ def test_gemini_timeout_becomes_translation_error():
 
     with pytest.raises(TranslationError, match="Gemini: ReadTimeout"):
         run(go())
+
+
+# ---------- Groq ----------
+
+from app.translators import GroqTranslator  # noqa: E402
+
+
+def test_groq_pick_model_prefers_instant_and_skips_non_chat():
+    models = [
+        {"id": "whisper-large-v3", "active": True},
+        {"id": "llama-guard-4-12b", "active": True},
+        {"id": "deepseek-r1-distill-llama-70b", "active": True},
+        {"id": "llama-3.3-70b-versatile", "active": True},
+        {"id": "llama-3.1-8b-instant", "active": True},
+        {"id": "llama-9.9-8b-instant", "active": False},
+    ]
+    assert GroqTranslator.pick_model(models) == "llama-3.1-8b-instant"
+
+
+def test_groq_pick_model_falls_back_to_versatile():
+    assert GroqTranslator.pick_model([{"id": "llama-3.3-70b-versatile"}]) == "llama-3.3-70b-versatile"
+
+
+def test_groq_translate_sends_bearer_and_json_mode():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        assert request.headers["Authorization"] == "Bearer k"
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "llama-3.1-8b-instant", "active": True}]})
+        body = json.loads(request.content)
+        assert body["response_format"] == {"type": "json_object"}
+        assert body["messages"][1]["content"] == "<texto>Bom dia</texto>"
+        answer = '{"translation": "Good morning", "pairs": [["Bom", "Good"], ["dia", "morning"]]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            return await GroqTranslator(c, "k").translate("Bom dia")
+
+    tr = run(go())
+    assert tr.provider == "groq" and tr.text == "Good morning"
+    assert tr.alignment == [((0, 3), (0, 4)), ((4, 7), (5, 12))]
+    assert seen[1].url.path == "/openai/v1/chat/completions"
+
+
+def test_groq_rate_limit_becomes_translation_error():
+    async def go():
+        async with client_with(lambda r: httpx.Response(429)) as c:
+            await GroqTranslator(c, "k", model="m").translate("oi")
+
+    with pytest.raises(TranslationError, match="Groq: HTTP 429"):
+        run(go())

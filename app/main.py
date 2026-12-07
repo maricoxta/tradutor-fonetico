@@ -25,6 +25,7 @@ from app.translators import (
     CachedTranslator,
     FallbackTranslator,
     GeminiTranslator,
+    GroqTranslator,
     MyMemoryTranslator,
     Translation,
     TranslationError,
@@ -138,8 +139,11 @@ def client_ip(request: Request) -> str:
 
 def build_translator(client: httpx.AsyncClient) -> Translator:
     """Monta a cadeia de provedores conforme as chaves configuradas:
-    Gemini -> Azure -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
+    Groq -> Gemini -> Azure -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
     chain: list[Translator] = []
+
+    if groq_key := os.getenv("GROQ_API_KEY", "").strip():
+        chain.append(GroqTranslator(client, groq_key, os.getenv("GROQ_MODEL", "").strip() or None))
 
     if gemini_key := os.getenv("GEMINI_API_KEY", "").strip():
         chain.append(GeminiTranslator(client, gemini_key, os.getenv("GEMINI_MODEL", "").strip() or None))

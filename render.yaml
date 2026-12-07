@@ -8,6 +8,10 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
+      - key: GROQ_API_KEY
+        sync: false   # chave do Groq (provedor principal)
+      - key: GROQ_MODEL
+        sync: false   # opcional; vazio = escolha automática
       - key: GEMINI_API_KEY
         sync: false   # chave do Google AI Studio
       - key: GEMINI_MODEL

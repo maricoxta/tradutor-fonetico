@@ -252,7 +252,7 @@ if(SR){
   };
 }
 
-fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=({gemini:'Gemini',azure:'Azure Translator',mymemory:'MyMemory'})[d.provider]||d.provider}).catch(()=>{$('prov').textContent='offline'});
+fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=({groq:'Groq',gemini:'Gemini',azure:'Azure Translator',mymemory:'MyMemory'})[d.provider]||d.provider}).catch(()=>{$('prov').textContent='offline'});
 renderHist();
 pt.focus();
 }
