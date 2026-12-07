@@ -54,6 +54,8 @@ h2{font:600 22px/1.2 Literata,Georgia,serif;margin:40px 0 12px}
 table{width:100%;border-collapse:collapse}
 th{font-size:13px;font-weight:600;color:var(--mute);text-align:left;padding:8px 10px;border-bottom:2px solid var(--ink)}
 td{padding:10px;border-bottom:1px solid var(--rule);font-size:17px;vertical-align:baseline}
+tr.join td{border-bottom:0;padding-bottom:3px}tr.cont td{padding-top:3px}
+tr.join td.pt,tr.cont td.pt{box-shadow:inset 3px 0 0 var(--redbg)}td.pt{font-weight:500}
 td.ipa{font-size:18px}td.pr{font-family:Literata,serif;font-weight:600;color:var(--red)}
 td .say{min-height:36px;padding:0 10px;font-size:13px}
 .empty{color:var(--mute);font-style:italic}
@@ -63,7 +65,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 .err{color:var(--red)}
 .small{font-size:13px;color:var(--mute);margin-top:28px}.small a{color:inherit}
 .legend{font-size:15px;color:var(--mute);max-width:75ch;margin:0}.legend b{color:var(--red);font-family:Literata,serif}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-size:13px;color:var(--mute)}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,1fr);gap:2px}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:112px;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:104px;margin-inline-start:-112px;white-space:normal;font:400 13px/1.9 Inter,system-ui,sans-serif;color:var(--mute)}.stack td:empty{display:none}.stack tr.join{border-bottom:0;padding-bottom:0}.stack tr.cont{padding-top:2px}.stack tr td.pt{box-shadow:none}.row{grid-template-columns:minmax(0,1fr);gap:2px}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -153,10 +155,14 @@ function render(r){
   $('note').textContent=r.unknown.length?`Sem fonética no dicionário: ${r.unknown.join(', ')}`:'';
   for(const id of ['say','slow','copy'])$(id).disabled=!r.translation;
   const tb=$('words');tb.textContent='';
-  r.words.forEach(w=>{
+  r.words.forEach((w,i)=>{
     const tr=document.createElement('tr');
-    [w.pt||'—',w.en,slash(w.ipa),w.pron||'?'].forEach((v,j)=>{
-      const td=document.createElement('td');td.textContent=v;if(j==2)td.className='ipa';if(j==3)td.className='pr';tr.append(td)});
+    // mesmo grupo da linha anterior: mesma expressão em português, mostrada uma vez só
+    const cont=i>0&&r.words[i-1].group===w.group;
+    const joinNext=i<r.words.length-1&&r.words[i+1].group===w.group;
+    if(cont)tr.classList.add('cont');if(joinNext)tr.classList.add('join');
+    [cont?'':(w.pt||'—'),w.en,slash(w.ipa),w.pron||'?'].forEach((v,j)=>{
+      const td=document.createElement('td');td.textContent=v;if(j==0)td.className='pt';if(j==2)td.className='ipa';if(j==3)td.className='pr';tr.append(td)});
     const td=document.createElement('td');
     if(canSpeak){const b=document.createElement('button');b.type='button';b.className='say';b.textContent='▶ Ouvir';b.onclick=()=>speak(w.en,1);td.append(b)}
     tr.append(td);tb.append(tr);

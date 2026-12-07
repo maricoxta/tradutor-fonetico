@@ -40,6 +40,24 @@ def test_translate_returns_phonetics_and_alignment(client):
     assert data["ipa"] == "ɡʊd ˈmɔɹnɪŋ"
     assert data["pron"] == "gúd MÓR-ning"
     assert data["unknown"] == []
+    assert [w["group"] for w in data["words"]] == [0, 1]
+
+
+def test_phrases_are_grouped(client):
+    # "Onde fica o banheiro?" -> pares por expressão, como o Gemini costuma devolver
+    src, tgt = "Onde fica o banheiro?", "Where is the bathroom?"
+    use(FakeTranslator(Translation(tgt, "fake", [((0, 9), (0, 8)), ((10, 20), (9, 21))])))
+    words = client.post("/api/translate", json={"text": src}).json()["words"]
+    assert [(w["en"], w["pt"], w["group"]) for w in words] == [
+        ("Where", "Onde fica", 0), ("is", "Onde fica", 0),
+        ("the", "o banheiro", 1), ("bathroom", "o banheiro", 1),
+    ]
+
+
+def test_without_alignment_each_word_is_its_own_group(client):
+    use(FakeTranslator(Translation("Good morning", "fake")))
+    words = client.post("/api/translate", json={"text": "Bom dia"}).json()["words"]
+    assert [w["group"] for w in words] == [0, 1]
 
 
 def test_unknown_words_are_reported(client):

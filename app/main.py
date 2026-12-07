@@ -51,6 +51,10 @@ class WordOut(BaseModel):
     pt: str | None = Field(None, description="Trecho em português alinhado (Gemini e Azure)")
     ipa: str | None = None
     pron: str | None = None
+    group: int = Field(
+        description="Palavras seguidas com o mesmo número vêm do mesmo trecho em português "
+        "(ex.: 'Where is' <- 'Onde fica')"
+    )
 
 
 class TranslateResponse(BaseModel):
@@ -68,20 +72,29 @@ class TranslateResponse(BaseModel):
 def build_response(source: str, tr: Translation) -> TranslateResponse:
     words: list[WordOut] = []
     unknown: list[str] = []
+    group, last_key = -1, None
     for word, start, end in phonetics.tokenize(tr.text):
         info = phonetics.lookup(word)
         if info is None:
             unknown.append(word)
-        pt_parts = [
-            source[s0:s1]
-            for (s0, s1), (t0, t1) in tr.alignment
-            if t0 < end and start < t1  # o trecho em inglês se sobrepõe à palavra
+        # Quais pares do alinhamento cobrem esta palavra em inglês?
+        hits = [
+            i for i, (_, (t0, t1)) in enumerate(tr.alignment)
+            if t0 < end and start < t1
         ]
+        # Palavras seguidas cobertas pelos mesmos pares formam um grupo.
+        # Sem alinhamento (hits vazio), cada palavra é um grupo próprio.
+        key = tuple(hits) or None
+        if key is None or key != last_key:
+            group += 1
+        last_key = key
+        pt_parts = [source[slice(*tr.alignment[i][0])] for i in hits]
         words.append(WordOut(
             en=word,
             pt=" ".join(dict.fromkeys(pt_parts)) or None,
             ipa=info.ipa if info else None,
             pron=info.pron if info else None,
+            group=group,
         ))
 
     return TranslateResponse(
