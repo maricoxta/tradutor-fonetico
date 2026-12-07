@@ -1,3 +1,4 @@
+import json
 import asyncio
 
 import httpx
@@ -198,3 +199,46 @@ def test_fallback_chain_reports_all_errors():
     with pytest.raises(TranslationError) as info:
         run(FallbackTranslator(Fake("a", fail=True), Fake("b", fail=True)).translate("oi"))
     assert str(info.value) == "boom; boom"
+
+
+def test_gemini_disables_thinking_and_falls_back_when_refused():
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "thinkingConfig" in body["generationConfig"]:
+            return httpx.Response(400, json={"error": {"message": "Unknown field"}})
+        answer = '{"translation": "Hi", "pairs": []}'
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": answer}]}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            g = GeminiTranslator(c, "k", model="m")
+            await g.translate("Oi")
+            await g.translate("Olá")  # não tenta de novo com thinkingConfig
+
+    run(go())
+    assert [("thinkingConfig" in b["generationConfig"]) for b in bodies] == [True, False, False]
+
+
+def test_gemini_ignores_thought_parts():
+    parts = [{"text": "pensando...", "thought": True}, {"text": '{"translation": "Hi"}'}]
+
+    async def go():
+        async with client_with(lambda r: httpx.Response(200, json={"candidates": [{"content": {"parts": parts}}]})) as c:
+            return await GeminiTranslator(c, "k", model="m").translate("Oi")
+
+    assert run(go()).text == "Hi"
+
+
+def test_gemini_timeout_becomes_translation_error():
+    def handler(request):
+        raise httpx.ReadTimeout("lento", request=request)
+
+    async def go():
+        async with client_with(handler) as c:
+            await GeminiTranslator(c, "k", model="m").translate("Oi")
+
+    with pytest.raises(TranslationError, match="Gemini: ReadTimeout"):
+        run(go())

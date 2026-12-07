@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -170,10 +171,17 @@ class GeminiTranslator:
         "correspondente da tradução, copiando os trechos exatamente como aparecem."
     )
 
+    # Gerar texto é bem mais lento que uma API de tradução clássica: espera própria.
+    TIMEOUT = httpx.Timeout(25.0, connect=5.0)
+
     def __init__(self, client: httpx.AsyncClient, key: str, model: str | None = None):
         self._client = client
         self._headers = {"x-goog-api-key": key}  # chave no cabeçalho, nunca na URL
         self._model = model
+        # Modelos "flash" recentes raciocinam antes de responder, o que pode levar
+        # mais de 10 s; para traduzir uma frase isso é desperdício. Pedimos para não
+        # raciocinar e, se o modelo recusar o campo (HTTP 400), paramos de enviá-lo.
+        self._disable_thinking = True
 
     @staticmethod
     def pick_model(models: list[dict]) -> str | None:
@@ -213,23 +221,41 @@ class GeminiTranslator:
         self._model = chosen
         return chosen
 
-    async def translate(self, text: str) -> Translation:
-        model = await self.model()
-        body = {
+    def _body(self, text: str) -> dict:
+        config: dict = {"temperature": 0, "responseMimeType": "application/json"}
+        if self._disable_thinking:
+            config["thinkingConfig"] = {"thinkingBudget": 0}
+        return {
             "systemInstruction": {"parts": [{"text": self.INSTRUCTION}]},
             "contents": [{"role": "user", "parts": [{"text": f"<texto>{text}</texto>"}]}],
-            "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+            "generationConfig": config,
         }
+
+    async def _generate(self, model: str, text: str) -> httpx.Response:
+        url = f"{self.BASE}/models/{model}:generateContent"
+        resp = await self._client.post(url, headers=self._headers, json=self._body(text), timeout=self.TIMEOUT)
+        if resp.status_code == 400 and self._disable_thinking:
+            log.warning("Gemini: o modelo %s recusou thinkingConfig; reenviando sem ele", model)
+            self._disable_thinking = False
+            resp = await self._client.post(url, headers=self._headers, json=self._body(text), timeout=self.TIMEOUT)
+        return resp
+
+    async def translate(self, text: str) -> Translation:
+        model = await self.model()
+        started = time.perf_counter()
         try:
-            resp = await self._client.post(
-                f"{self.BASE}/models/{model}:generateContent", headers=self._headers, json=body
-            )
+            resp = await self._generate(model, text)
             resp.raise_for_status()
-            raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            parts = resp.json()["candidates"][0]["content"]["parts"]
+            # Junta só as partes de resposta (ignora eventuais partes de "pensamento")
+            raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             data = json.loads(raw)
             translation = str(data["translation"]).strip()
         except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
             raise TranslationError(f"Gemini: {describe(exc)}") from exc
+        finally:
+            # Latência de cada chamada (sem o texto): base para monitorar o provedor
+            log.info("Gemini: %s em %.1f s", model, time.perf_counter() - started)
         if not translation:
             raise TranslationError("Gemini: tradução vazia")
 

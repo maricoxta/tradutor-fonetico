@@ -63,6 +63,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 .hist button{border:0;border-bottom:1px solid var(--rule);border-radius:0;justify-content:space-between;width:100%;text-align:left;padding:10px 4px;min-height:48px;background:transparent}
 .hist b{font-weight:500}.hist i{color:var(--mute);font-style:normal;font-family:Literata,serif}
 .err{color:var(--red)}
+.entry.stale .en,.entry.stale dd,tbody.stale{opacity:.35;transition:opacity .2s}.entry.stale .note{color:var(--red)}
 .small{font-size:13px;color:var(--mute);margin-top:28px}.small a{color:inherit}
 .legend{font-size:15px;color:var(--mute);max-width:75ch;margin:0}.legend b{color:var(--red);font-family:Literata,serif}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:112px;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:104px;margin-inline-start:-112px;white-space:normal;font:400 13px/1.9 Inter,system-ui,sans-serif;color:var(--mute)}.stack td:empty{display:none}.stack tr.join{border-bottom:0;padding-bottom:0}.stack tr.cont{padding-top:2px}.stack tr td.pt{box-shadow:none}.row{grid-template-columns:minmax(0,1fr);gap:2px}}
@@ -170,20 +171,33 @@ function render(r){
   if(!tb.children.length)tb.innerHTML='<tr><td colspan="5" class="empty">Sem palavras para separar.</td></tr>';
 }
 
-async function translate(text){
+function setStale(on){
+  // falhou: a tradução na tela é de um texto anterior, não do que está digitado
+  document.querySelector('.entry').classList.toggle('stale',on);
+  $('words').classList.toggle('stale',on);
+  if(on&&last)$('note').textContent=`A tradução acima é do texto anterior ("${last.source}").`;
+}
+
+async function translate(text,retry=false){
   if(ctrl)ctrl.abort();ctrl=new AbortController();const id=++reqId;
-  setStatus('Traduzindo…');
+  setStatus(retry?'Tentando de novo…':'Traduzindo…');
+  const slow=setTimeout(()=>{if(id===reqId)setStatus('O tradutor está demorando…')},4000);
   try{
     const res=await fetch('/api/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text}),signal:ctrl.signal});
     const data=await res.json().catch(()=>({}));
     if(id!==reqId)return;
-    if(!res.ok){setStatus(typeof data.detail==='string'?data.detail:'Não consegui traduzir. Tente de novo.',1);return}
-    render(data);setStatus('Pronto');
+    if(!res.ok){
+      // 502: provedor falhou (lento ou sobrecarregado). Uma nova tentativa costuma resolver.
+      if(res.status===502&&!retry){setTimeout(()=>{if(id===reqId)translate(text,true)},1500);return}
+      setStatus(typeof data.detail==='string'?data.detail:'Não consegui traduzir. Tente de novo.',1);
+      setStale(true);return;
+    }
+    setStale(false);render(data);setStatus('Pronto');
     if(data.translation)saveHist(text.trim(),data.translation);
   }catch(e){
     if(e.name==='AbortError'||id!==reqId)return;
-    setStatus('Sem conexão com o servidor',1);
-  }
+    setStatus('Sem conexão com o servidor',1);setStale(true);
+  }finally{clearTimeout(slow)}
 }
 
 function onInput(delay=900){
