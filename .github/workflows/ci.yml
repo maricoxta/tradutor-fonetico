@@ -13,6 +13,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-          cache: pip
-      - run: pip install -r requirements-dev.txt
-      - run: pytest -q
+      - name: Instala o uv (versão fixa)
+        run: pip install uv==0.13.13
+      - name: Instala exatamente o que está no uv.lock
+        # --locked falha se o uv.lock não bater com o pyproject.toml
+        run: uv sync --locked
+      - name: Testes
+        run: uv run pytest -q
+      - name: requirements.txt (Render) está em dia com o uv.lock?
+        run: |
+          scripts/export-requirements.sh
+          git diff --exit-code requirements.txt || {
+            echo "::error::requirements.txt desatualizado. Rode scripts/export-requirements.sh e faça commit."
+            exit 1
+          }

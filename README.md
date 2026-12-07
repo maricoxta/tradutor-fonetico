@@ -4,6 +4,8 @@
 
 Traduz português para inglês **enquanto você digita ou fala** e mostra como pronunciar:
 
+![Tela do Tradutor Fonético traduzindo "Onde fica o banheiro?" com IPA, pronúncia aportuguesada e tabela palavra por palavra](docs/screenshot.png)
+
 | Português | Inglês | IPA | Como se lê |
 |---|---|---|---|
 | Onde fica o banheiro? | Where is the bathroom? | /wɛɹ ɪz ðə ˈbæˌθɹum/ | uér íz dha BÉ-thrúm |
@@ -31,8 +33,9 @@ flowchart LR
 - **Provedores atrás de uma interface (`Translator`).** Gemini, Azure, MyMemory, fallback e cache são peças que se encaixam (padrão *decorator*). A cadeia é montada conforme as chaves configuradas, e trocar de provedor não mexe no resto do app.
 - **Modelo descoberto, não fixado.** Sem `GEMINI_MODEL`, o app lista os modelos que a chave pode usar e escolhe um "flash" estável. Nomes de modelos de IA mudam rápido; fixar um no código é uma quebra agendada.
 - **Saída do LLM tratada como dado não confiável.** O texto do usuário vai delimitado e marcado como "só texto a traduzir"; a resposta precisa ser um JSON válido, ou o provedor seguinte da cadeia assume.
-- **Alinhamento palavra a palavra.** O Gemini devolve pares (`["banheiro", "bathroom"]`) que o app converte em posições no texto; o Azure devolve as posições direto (`includeAlignment`). É isso que monta a tabela "palavra por palavra".
+- **Alinhamento palavra a palavra.** O Gemini devolve pares (`["o banheiro", "the bathroom"]`) que o app converte em posições no texto; o Azure devolve as posições direto (`includeAlignment`). Palavras em inglês que vêm da mesma expressão ganham o mesmo `group`, e a tabela as mostra juntas ("Onde fica" → "Where is"): tradução não é palavra por palavra.
 - **Proteção da cota gratuita.** Cache LRU (o mesmo texto não é traduzido duas vezes) e limite de requisições por IP.
+- **Build reproduzível.** As dependências diretas ficam no `pyproject.toml`; todas as versões, inclusive as indiretas, ficam travadas no `uv.lock`. Isso nasceu de uma quebra real: uma dependência indireta do FastAPI saiu em versão nova e derrubou o CI sem nenhuma mudança no código. O CI usa `uv sync --locked` e confere se o `requirements.txt` (usado pelo Render) foi gerado a partir do lock.
 - **Voz sem custo.** Reconhecimento (`SpeechRecognition`) e síntese (`speechSynthesis`) usam as APIs do próprio navegador.
 
 ## Um pouco sobre APIs (o que acontece numa tradução)
@@ -77,19 +80,27 @@ O caminho é: fonemas ARPAbet do CMUdict → divisão em sílabas (princípio do
 
 ## Rodando localmente
 
+Requer o [uv](https://docs.astral.sh/uv/) (gerenciador de pacotes e ambientes Python).
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env          # opcional: coloque a chave do Azure
-uvicorn app.main:app --reload --env-file .env
+uv sync                       # cria o .venv com as versões exatas do uv.lock
+cp .env.example .env          # opcional: coloque a chave do Gemini
+uv run uvicorn app.main:app --reload --env-file .env
 ```
 
-Abra http://localhost:8000. Sem chave do Azure, o app usa a MyMemory automaticamente.
+Abra http://localhost:8000. Sem chave, o app usa a MyMemory automaticamente (funciona localmente; ela bloqueia IPs de nuvem).
 
 Testes:
 
 ```bash
-pytest -q
+uv run pytest -q
+```
+
+Para adicionar ou atualizar uma dependência:
+
+```bash
+uv add nome-do-pacote         # ou: uv lock --upgrade-package nome-do-pacote
+scripts/export-requirements.sh
 ```
 
 ## Configuração
@@ -130,6 +141,11 @@ app/
   phonetics.py     # CMUdict → sílabas → IPA e pronúncia aportuguesada
   static/index.html
 tests/             # pytest: fonética, provedores (HTTP simulado) e API
+pyproject.toml     # dependências diretas
+uv.lock            # versões travadas de todas as dependências
+requirements.txt   # gerado do uv.lock, para o Render
+scripts/export-requirements.sh
+docs/screenshot.png
 render.yaml        # deploy
 .github/workflows/ci.yml
 ```
