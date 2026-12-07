@@ -375,3 +375,17 @@ def test_timeout_reason_is_friendly():
     with pytest.raises(TranslationError) as info:
         run(go())
     assert info.value.reason == "demorou demais"
+
+
+
+def test_success_after_failure_lists_skipped_providers():
+    tr = run(FallbackTranslator(Limited("groq"), Fake("gemini")).translate("oi"))
+    assert tr.provider == "gemini"
+    assert tr.skipped == ["Groq: limite de uso atingido"]
+
+
+def test_cache_hit_is_flagged():
+    cached = CachedTranslator(Fake("a"))
+    first = run(cached.translate("oi"))
+    second = run(cached.translate("oi"))
+    assert (first.cached, second.cached) == (False, True)

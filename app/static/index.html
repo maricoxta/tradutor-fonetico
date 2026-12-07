@@ -64,6 +64,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 .hist button{border:0;border-bottom:1px solid var(--rule);border-radius:0;justify-content:space-between;width:100%;text-align:left;padding:10px 4px;min-height:48px;background:transparent}
 .hist b{font-weight:500}.hist i{color:var(--mute);font-style:normal;font-family:Literata,serif}
 .err{color:var(--red)}
+.diag{font-size:13px;color:var(--mute);margin:8px 0 0;font-variant-numeric:tabular-nums}
 .dir{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 22px}
 .dir .lang{font:600 18px/1.2 Literata,Georgia,serif;min-width:6.5em}
 .dir .lang:last-child{color:var(--red)}
@@ -120,6 +121,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
           <button id="copy" type="button" disabled>Copiar</button>
         </div>
         <p class="note" id="note"></p>
+        <p class="diag" id="diag"></p>
       </div>
     </section>
   </div>
@@ -178,7 +180,7 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 
 function resetEntry(){
   const en=$('en');en.textContent='A tradução aparece aqui enquanto você digita.';en.classList.add('wait');
-  $('enRow').hidden=true;$('ipa').textContent='—';$('pron').textContent='—';$('note').textContent='';
+  $('enRow').hidden=true;$('ipa').textContent='—';$('pron').textContent='—';$('note').textContent='';$('diag').textContent='';
   for(const id of ['say','slow','copy'])$(id).disabled=true;
   setStale(false);
   $('words').innerHTML='<tr><td colspan="5" class="empty">Digite algo para ver cada palavra separada.</td></tr>';
@@ -233,7 +235,17 @@ function setStale(on){
   if(on&&last)$('note').textContent=`A tradução acima é do texto anterior ("${last.source}").`;
 }
 
-async function translate(text,retry=false){
+const PROV={groq:'Groq',gemini:'Gemini',mymemory:'MyMemory'};
+const secs=ms=>(ms/1000).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' s';
+function showDiag(r,totalMs){
+  // diagnóstico: quem traduziu e onde o tempo foi gasto (servidor x caminho até ele)
+  const parts=[PROV[r.provider]||r.provider];
+  parts.push(r.cached?'do cache':`servidor ${secs(r.server_ms)}`,`total ${secs(totalMs)}`);
+  if(r.skipped&&r.skipped.length)parts.push(r.skipped.join(' · '));
+  $('diag').textContent=parts.join(' · ');
+}
+
+async function translate(text,retry=false,t0=performance.now()){
   if(ctrl)ctrl.abort();ctrl=new AbortController();const id=++reqId;const d=dir;
   setStatus(retry?'Tentando de novo…':'Traduzindo…');
   const slow=setTimeout(()=>{if(id===reqId)setStatus('O tradutor está demorando…')},4000);
@@ -243,11 +255,11 @@ async function translate(text,retry=false){
     if(id!==reqId)return;
     if(!res.ok){
       // 502: provedor falhou (lento ou sobrecarregado). Uma nova tentativa costuma resolver.
-      if(res.status===502&&!retry){setTimeout(()=>{if(id===reqId)translate(text,true)},1500);return}
+      if(res.status===502&&!retry){setTimeout(()=>{if(id===reqId)translate(text,true,t0)},1500);return}
       setStatus(typeof data.detail==='string'?data.detail:'Não consegui traduzir. Tente de novo.',1);
       setStale(true);return;
     }
-    setStale(false);render(data);setStatus('Pronto');
+    setStale(false);render(data);showDiag(data,performance.now()-t0);setStatus('Pronto');
     if(data.translation)saveHist(text.trim(),data.translation);
   }catch(e){
     if(e.name==='AbortError'||id!==reqId)return;

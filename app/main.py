@@ -74,6 +74,9 @@ class TranslateResponse(BaseModel):
     pron: str
     words: list[WordOut]
     unknown: list[str] = Field(description="Palavras fora do CMUdict, sem fonética")
+    server_ms: int = Field(0, description="Tempo gasto no servidor (inclui a chamada ao provedor)")
+    cached: bool = Field(False, description="Veio do cache, sem chamar o provedor")
+    skipped: list[str] = Field(default_factory=list, description="Provedores que falharam ou foram pulados antes")
 
 
 # ---------- montagem da resposta ----------
@@ -205,6 +208,7 @@ async def translate(
     text = body.text.strip()
     if not text:
         raise HTTPException(422, "Texto vazio.")
+    started = time.perf_counter()
     try:
         tr = await translator.translate(text, body.direction)
     except TranslationError as exc:
@@ -212,7 +216,13 @@ async def translate(
         # O motivo (ex.: "Groq: limite de uso atingido · Gemini: demorou demais") não tem
         # dados sensíveis e ajuda quem usa a entender a falha sem abrir o log.
         raise HTTPException(502, f"Não consegui traduzir agora ({exc.reason}). Tente de novo em alguns segundos.") from exc
-    return build_response(text, tr, body.direction)
+    resp = build_response(text, tr, body.direction)
+    resp.server_ms = round((time.perf_counter() - started) * 1000)
+    resp.cached, resp.skipped = tr.cached, tr.skipped
+    # Uma linha por tradução, sem o texto: dá para medir latência e provedor no log
+    log.info("traduziu %s via %s em %d ms%s%s", body.direction, tr.provider, resp.server_ms,
+             " (cache)" if tr.cached else "", f" | pulou: {'; '.join(tr.skipped)}" if tr.skipped else "")
+    return resp
 
 
 # Por último: tudo que não é /api vai para os arquivos estáticos.

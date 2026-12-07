@@ -121,3 +121,11 @@ def test_502_explains_why(client):
     assert r.status_code == 502
     assert "Groq: limite de uso atingido · Gemini: demorou demais" in r.json()["detail"]
     assert "detalhe técnico" not in r.json()["detail"]
+
+
+
+def test_response_reports_timing_and_skipped(client):
+    use(FakeTranslator(Translation("Hi", "gemini", skipped=["Groq: limite de uso atingido"])))
+    data = client.post("/api/translate", json={"text": "Oi"}).json()
+    assert data["server_ms"] >= 0 and data["cached"] is False
+    assert data["skipped"] == ["Groq: limite de uso atingido"]

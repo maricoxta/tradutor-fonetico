@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 import httpx
@@ -92,6 +92,9 @@ class Translation:
     provider: str
     # Pares (trecho no texto original, trecho na tradução) quando o provedor informa
     alignment: list[tuple[Span, Span]] = field(default_factory=list)
+    # Provedores que falharam ou foram pulados antes deste responder (diagnóstico)
+    skipped: list[str] = field(default_factory=list)
+    cached: bool = False
 
 
 class Translator(Protocol):
@@ -387,7 +390,8 @@ class FallbackTranslator:
                 problems.append(f"{label}: em pausa por limite de uso (mais {wait:.0f} s)")
                 continue
             try:
-                return await tr.translate(text, direction)
+                result = await tr.translate(text, direction)
+                return replace(result, skipped=problems) if problems else result
             except TranslationError as exc:
                 log.warning("%s falhou: %s", tr.name, exc)
                 if exc.status == 429:
@@ -411,7 +415,7 @@ class CachedTranslator:
         key = f'{direction}:{" ".join(text.split()).lower()}'
         if key in self._cache:
             self._cache.move_to_end(key)
-            return self._cache[key]
+            return replace(self._cache[key], cached=True, skipped=[])
         result = await self._inner.translate(text, direction)
         self._cache[key] = result
         if len(self._cache) > self._maxsize:
