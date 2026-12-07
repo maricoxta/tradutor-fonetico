@@ -32,6 +32,9 @@ from app.translators import (
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("tradutor")
+# O httpx registra cada URL chamada em nível INFO, incluindo parâmetros como o
+# e-mail da MyMemory e o texto do usuário. Só avisos e erros dele vão para o log.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 MAX_CHARS = 300
 

@@ -109,3 +109,15 @@ def test_mymemory_sends_email_when_configured():
 
     assert run(go()).text == "Hi"
     assert seen["de"] == "eu@exemplo.com"
+
+
+def test_errors_do_not_leak_url_or_email():
+    async def go():
+        async with client_with(lambda r: httpx.Response(429)) as c:
+            await MyMemoryTranslator(c, email="eu@exemplo.com").translate("segredo")
+
+    with pytest.raises(TranslationError) as info:
+        run(go())
+    message = str(info.value)
+    assert message == "MyMemory: HTTP 429"
+    assert "exemplo" not in message and "segredo" not in message

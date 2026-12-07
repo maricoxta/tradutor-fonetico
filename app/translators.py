@@ -29,6 +29,16 @@ class TranslationError(Exception):
     """O provedor não conseguiu traduzir (rede, cota, chave inválida...)."""
 
 
+def describe(exc: Exception) -> str:
+    """Resumo do erro SEM a URL: a URL pode carregar dados pessoais (e-mail) ou
+    o texto do usuário, que não devem ir para o log."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return type(exc).__name__  # ex.: ConnectTimeout
+    return f"resposta inesperada ({type(exc).__name__})"
+
+
 @dataclass(frozen=True)
 class Translation:
     text: str
@@ -75,7 +85,7 @@ class AzureTranslator:
             resp.raise_for_status()
             result = resp.json()[0]["translations"][0]
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
-            raise TranslationError(f"Azure: {exc}") from exc
+            raise TranslationError(f"Azure: {describe(exc)}") from exc
 
         proj = (result.get("alignment") or {}).get("proj", "")
         return Translation(
@@ -105,7 +115,7 @@ class MyMemoryTranslator:
             resp.raise_for_status()
             data = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise TranslationError(f"MyMemory: {exc}") from exc
+            raise TranslationError(f"MyMemory: {describe(exc)}") from exc
 
         # A MyMemory responde HTTP 200 mesmo com erro; o status real vem no corpo.
         if int(data.get("responseStatus", 0)) != 200:
