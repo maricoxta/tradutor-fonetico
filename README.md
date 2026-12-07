@@ -21,8 +21,7 @@ flowchart LR
     A --> C{Cache LRU}
     C -->|miss| GQ[Groq<br/>tradução + alinhamento]
     GQ -. falhou ou sem chave .-> G[Gemini API]
-    G -. falhou ou sem chave .-> AZ[Azure Translator<br/>opcional]
-    AZ -. falhou ou sem chave .-> MM[MyMemory<br/>reserva sem chave]
+    G -. falhou ou sem chave .-> MM[MyMemory<br/>reserva sem chave]
     A --> P[Fonética offline<br/>CMUdict → sílabas → IPA + aportuguesado]
     A -->|JSON| U
     U -->|Web Speech API| V[(voz: microfone e áudio)]
@@ -31,11 +30,11 @@ flowchart LR
 **Decisões de engenharia**
 
 - **Tradução por API, fonética offline.** A tradução precisa de um modelo grande, então vai para uma API. Já a fonética é uma *consulta a um dicionário* (CMUdict, 126 mil palavras): determinística, gratuita, sem latência de rede e testável com casos fixos.
-- **Provedores atrás de uma interface (`Translator`).** Groq, Gemini, Azure, MyMemory, fallback e cache são peças que se encaixam (padrão *decorator*). A cadeia é montada conforme as chaves configuradas, e trocar de provedor não mexe no resto do app.
+- **Provedores atrás de uma interface (`Translator`).** Groq, Gemini, MyMemory, fallback e cache são peças que se encaixam (padrão *decorator*). A cadeia é montada conforme as chaves configuradas, e trocar de provedor não mexe no resto do app.
 - **Provedor escolhido por dados.** Cada chamada registra a latência no log (`Groq: <modelo> em 0.4 s`). Com o Gemini gratuito, as traduções levavam de 2 a 7 s, lento demais para um tradutor ao vivo; por isso o Groq virou o principal e o Gemini, a reserva.
 - **Modelo descoberto, não fixado.** Sem `GROQ_MODEL`/`GEMINI_MODEL`, o app lista os modelos que a chave pode usar e escolhe um rápido ("instant" no Groq, "flash" no Gemini). Nomes de modelos de IA mudam rápido; fixar um no código é uma quebra agendada.
 - **Saída do LLM tratada como dado não confiável.** O texto do usuário vai delimitado e marcado como "só texto a traduzir"; a resposta precisa ser um JSON válido, ou o provedor seguinte da cadeia assume.
-- **Alinhamento palavra a palavra.** O Gemini devolve pares (`["o banheiro", "the bathroom"]`) que o app converte em posições no texto; o Azure devolve as posições direto (`includeAlignment`). Palavras em inglês que vêm da mesma expressão ganham o mesmo `group`, e a tabela as mostra juntas ("Onde fica" → "Where is"): tradução não é palavra por palavra.
+- **Alinhamento palavra a palavra.** Os modelos devolvem pares (`["o banheiro", "the bathroom"]`) que o app converte em posições no texto. Palavras em inglês que vêm da mesma expressão ganham o mesmo `group`, e a tabela as mostra juntas ("Onde fica" → "Where is"): tradução não é palavra por palavra.
 - **Proteção da cota gratuita.** Cache LRU (o mesmo texto não é traduzido duas vezes) e limite de requisições por IP.
 - **Build reproduzível.** As dependências diretas ficam no `pyproject.toml`; todas as versões, inclusive as indiretas, ficam travadas no `uv.lock`. Isso nasceu de uma quebra real: uma dependência indireta do FastAPI saiu em versão nova e derrubou o CI sem nenhuma mudança no código. O CI usa `uv sync --locked` e confere se o `requirements.txt` (usado pelo Render) foi gerado a partir do lock.
 - **Voz sem custo.** Reconhecimento (`SpeechRecognition`) e síntese (`speechSynthesis`) usam as APIs do próprio navegador.
@@ -63,7 +62,7 @@ Resposta:
 {
   "source": "Bom dia",
   "translation": "Good morning",
-  "provider": "azure",
+  "provider": "groq",
   "ipa": "ɡʊd ˈmɔɹnɪŋ",
   "pron": "gúd MÓR-ning",
   "words": [
@@ -113,9 +112,6 @@ scripts/export-requirements.sh
 | `GROQ_MODEL` | não | Nome exato do modelo. Vazio = escolha automática de um modelo "instant". |
 | `GEMINI_API_KEY` | não | Chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey). Reserva do Groq. |
 | `GEMINI_MODEL` | não | Nome exato do modelo. Vazio = escolha automática de um "flash" estável. |
-| `AZURE_TRANSLATOR_KEY` | não | Chave do recurso Translator (plano F0). Usado se o Gemini falhar ou não estiver configurado. |
-| `AZURE_TRANSLATOR_REGION` | com a chave | Região do recurso (ex.: `brazilsouth`). |
-| `AZURE_TRANSLATOR_ENDPOINT` | não | Padrão: `https://api.cognitive.microsofttranslator.com` |
 | `MYMEMORY_EMAIL` | não | E-mail enviado à MyMemory para ter cota própria (50 mil caracteres/dia). Útil rodando localmente. |
 | `RATE_LIMIT_PER_MINUTE` | não | Requisições por IP por minuto (padrão 30). |
 
@@ -129,11 +125,6 @@ scripts/export-requirements.sh
 1. Entre em https://aistudio.google.com/apikey com uma conta Google e clique em **Create API key**.
 2. Copie a chave para `GEMINI_API_KEY` (no `.env` local ou no painel do Render).
 
-### Criando o Azure Translator gratuito (opcional)
-
-1. No portal Azure, crie um recurso **Translator** com o tipo de preço **Free F0** (2 milhões de caracteres/mês).
-2. Em **Keys and Endpoint**, copie a **KEY 1** e a **Location/Region**.
-
 ### Deploy no Render
 
 1. No Render, escolha **New → Blueprint** e conecte este repositório; o `render.yaml` cria o serviço.
@@ -146,7 +137,7 @@ O plano gratuito "dorme" depois de 15 min sem uso; a primeira visita depois diss
 ```
 app/
   main.py          # FastAPI: endpoints, validação, limite por IP, montagem da resposta
-  translators.py   # Groq, Gemini, Azure, MyMemory, fallback e cache
+  translators.py   # Groq, Gemini, MyMemory, fallback e cache
   phonetics.py     # CMUdict → sílabas → IPA e pronúncia aportuguesada
   static/index.html
 tests/             # pytest: fonética, provedores (HTTP simulado) e API
@@ -171,4 +162,4 @@ render.yaml        # deploy
 ## Créditos
 
 - [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) (licença BSD), via o pacote `cmudict`.
-- Tradução: [Groq](https://groq.com/), [Gemini API](https://ai.google.dev/gemini-api), [Azure AI Translator](https://learn.microsoft.com/azure/ai-services/translator/) e [MyMemory](https://mymemory.translated.net/).
+- Tradução: [Groq](https://groq.com/), [Gemini API](https://ai.google.dev/gemini-api) e [MyMemory](https://mymemory.translated.net/).

@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 
 from app import phonetics
 from app.translators import (
-    AzureTranslator,
     CachedTranslator,
     FallbackTranslator,
     GeminiTranslator,
@@ -49,7 +48,7 @@ class TranslateRequest(BaseModel):
 
 class WordOut(BaseModel):
     en: str
-    pt: str | None = Field(None, description="Trecho em português alinhado (Gemini e Azure)")
+    pt: str | None = Field(None, description="Trecho em português alinhado (provedores de IA)")
     ipa: str | None = None
     pron: str | None = None
     group: int = Field(
@@ -139,7 +138,7 @@ def client_ip(request: Request) -> str:
 
 def build_translator(client: httpx.AsyncClient) -> Translator:
     """Monta a cadeia de provedores conforme as chaves configuradas:
-    Groq -> Gemini -> Azure -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
+    Groq -> Gemini -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
     chain: list[Translator] = []
 
     if groq_key := os.getenv("GROQ_API_KEY", "").strip():
@@ -147,14 +146,6 @@ def build_translator(client: httpx.AsyncClient) -> Translator:
 
     if gemini_key := os.getenv("GEMINI_API_KEY", "").strip():
         chain.append(GeminiTranslator(client, gemini_key, os.getenv("GEMINI_MODEL", "").strip() or None))
-
-    if azure_key := os.getenv("AZURE_TRANSLATOR_KEY", "").strip():
-        chain.append(AzureTranslator(
-            client,
-            key=azure_key,
-            region=os.getenv("AZURE_TRANSLATOR_REGION", "").strip() or None,
-            endpoint=os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com"),
-        ))
 
     email = os.getenv("MYMEMORY_EMAIL", "").strip() or None
     chain.append(MyMemoryTranslator(client, email=email))

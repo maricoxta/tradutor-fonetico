@@ -7,7 +7,6 @@ precisa saber qual está em uso.
 
     GroqTranslator     -> LLM aberto (Llama) no Groq, muito rápido; chave gratuita
     GeminiTranslator   -> LLM do Google (chave gratuita do AI Studio); devolve tradução + alinhamento
-    AzureTranslator    -> Azure AI Translator (plano F0 gratuito); devolve alinhamento palavra a palavra
     MyMemoryTranslator -> reserva sem chave (gratuita; bloqueia IPs de nuvem, serve para rodar local)
     FallbackTranslator -> tenta cada provedor em ordem até um funcionar
     CachedTranslator   -> evita pagar/gastar cota duas vezes pelo mesmo texto
@@ -56,48 +55,6 @@ class Translator(Protocol):
     name: str
 
     async def translate(self, text: str) -> Translation: ...
-
-
-def parse_azure_alignment(proj: str) -> list[tuple[Span, Span]]:
-    """Converte "0:2-0:4 4:8-6:10" (índices inclusivos) em spans exclusivos."""
-    pairs = []
-    for item in proj.split():
-        src, tgt = item.split("-")
-        s0, s1 = (int(x) for x in src.split(":"))
-        t0, t1 = (int(x) for x in tgt.split(":"))
-        pairs.append(((s0, s1 + 1), (t0, t1 + 1)))
-    return pairs
-
-
-class AzureTranslator:
-    name = "azure"
-
-    def __init__(self, client: httpx.AsyncClient, key: str, region: str | None, endpoint: str):
-        self._client = client
-        self._endpoint = endpoint.rstrip("/")
-        self._headers = {"Ocp-Apim-Subscription-Key": key, "Content-Type": "application/json"}
-        if region:
-            self._headers["Ocp-Apim-Subscription-Region"] = region
-
-    async def translate(self, text: str) -> Translation:
-        try:
-            resp = await self._client.post(
-                f"{self._endpoint}/translate",
-                params={"api-version": "3.0", "from": "pt", "to": "en", "includeAlignment": "true"},
-                headers=self._headers,
-                json=[{"Text": text}],
-            )
-            resp.raise_for_status()
-            result = resp.json()[0]["translations"][0]
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
-            raise TranslationError(f"Azure: {describe(exc)}") from exc
-
-        proj = (result.get("alignment") or {}).get("proj", "")
-        return Translation(
-            text=result["text"],
-            provider=self.name,
-            alignment=parse_azure_alignment(proj) if proj else [],
-        )
 
 
 class MyMemoryTranslator:
