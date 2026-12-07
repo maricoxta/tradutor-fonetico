@@ -1,6 +1,7 @@
 """API e frontend do Tradutor Fonético.
 
-    POST /api/translate  {"text": "bom dia"}  -> tradução + IPA + pronúncia
+    POST /api/translate  {"text": "bom dia", "direction": "pt-en"}  -> tradução + IPA + pronúncia
+                         {"text": "good morning", "direction": "en-pt"}
     GET  /api/health                          -> status e provedor em uso
     GET  /                                     -> página web (app/static)
 """
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 from app import phonetics
 from app.translators import (
     CachedTranslator,
+    Direction,
     FallbackTranslator,
     GeminiTranslator,
     GroqTranslator,
@@ -44,6 +46,11 @@ MAX_CHARS = 300
 
 class TranslateRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_CHARS, examples=["Bom dia, tudo bem?"])
+    direction: Direction = Field(
+        "pt-en",
+        description="pt-en: digita em português, recebe inglês. en-pt: digita em inglês, recebe "
+        "português. Nos dois casos, a fonética é sempre do texto em inglês.",
+    )
 
 
 class WordOut(BaseModel):
@@ -60,6 +67,8 @@ class WordOut(BaseModel):
 class TranslateResponse(BaseModel):
     source: str
     translation: str
+    direction: Direction
+    english: str = Field(description="O texto em inglês (a tradução em pt-en, o próprio texto em en-pt)")
     provider: str
     ipa: str
     pron: str
@@ -69,18 +78,26 @@ class TranslateResponse(BaseModel):
 
 # ---------- montagem da resposta ----------
 
-def build_response(source: str, tr: Translation) -> TranslateResponse:
+def build_response(source: str, tr: Translation, direction: Direction = "pt-en") -> TranslateResponse:
+    # A fonética é sempre do inglês. Em pt-en, o inglês é a tradução (lado 1 de cada
+    # par do alinhamento); em en-pt, é o texto digitado (lado 0).
+    if direction == "pt-en":
+        english, portuguese, en_side = tr.text, source, 1
+    else:
+        english, portuguese, en_side = source, tr.text, 0
+    pt_side = 1 - en_side
+
     words: list[WordOut] = []
     unknown: list[str] = []
     group, last_key = -1, None
-    for word, start, end in phonetics.tokenize(tr.text):
+    for word, start, end in phonetics.tokenize(english):
         info = phonetics.lookup(word)
         if info is None:
             unknown.append(word)
         # Quais pares do alinhamento cobrem esta palavra em inglês?
         hits = [
-            i for i, (_, (t0, t1)) in enumerate(tr.alignment)
-            if t0 < end and start < t1
+            i for i, pair in enumerate(tr.alignment)
+            if pair[en_side][0] < end and start < pair[en_side][1]
         ]
         # Palavras seguidas cobertas pelos mesmos pares formam um grupo.
         # Sem alinhamento (hits vazio), cada palavra é um grupo próprio.
@@ -88,7 +105,7 @@ def build_response(source: str, tr: Translation) -> TranslateResponse:
         if key is None or key != last_key:
             group += 1
         last_key = key
-        pt_parts = [source[slice(*tr.alignment[i][0])] for i in hits]
+        pt_parts = [portuguese[slice(*tr.alignment[i][pt_side])] for i in hits]
         words.append(WordOut(
             en=word,
             pt=" ".join(dict.fromkeys(pt_parts)) or None,
@@ -100,6 +117,8 @@ def build_response(source: str, tr: Translation) -> TranslateResponse:
     return TranslateResponse(
         source=source,
         translation=tr.text,
+        direction=direction,
+        english=english,
         provider=tr.provider,
         ipa=" ".join(w.ipa or "?" for w in words),
         pron=" ".join(w.pron or w.en for w in words),
@@ -163,7 +182,7 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="Tradutor Fonético", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Tradutor Fonético", version="1.2.0", lifespan=lifespan)
 
 
 def get_translator(request: Request) -> Translator:
@@ -187,11 +206,11 @@ async def translate(
     if not text:
         raise HTTPException(422, "Texto vazio.")
     try:
-        tr = await translator.translate(text)
+        tr = await translator.translate(text, body.direction)
     except TranslationError as exc:
         log.error("Tradução falhou: %s", exc)
         raise HTTPException(502, "Serviço de tradução indisponível. Tente de novo.") from exc
-    return build_response(text, tr)
+    return build_response(text, tr, body.direction)
 
 
 # Por último: tudo que não é /api vai para os arquivos estáticos.

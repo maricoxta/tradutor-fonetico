@@ -36,7 +36,7 @@ class Fake:
     def __init__(self, name, fail=False):
         self.name, self.fail, self.calls = name, fail, 0
 
-    async def translate(self, text):
+    async def translate(self, text, direction="pt-en"):
         self.calls += 1
         if self.fail:
             raise TranslationError("boom")
@@ -259,3 +259,54 @@ def test_groq_rate_limit_becomes_translation_error():
 
     with pytest.raises(TranslationError, match="Groq: HTTP 429"):
         run(go())
+
+
+
+def test_cache_separates_directions():
+    inner = Fake("a")
+    cached = CachedTranslator(inner)
+
+    async def go():
+        await cached.translate("no", "pt-en")
+        await cached.translate("no", "en-pt")  # mesma palavra, outro sentido: não pode vir do cache
+
+    run(go())
+    assert inner.calls == 2
+
+
+def test_mymemory_langpair_follows_direction():
+    seen = {}
+
+    def handler(request):
+        seen.update(request.url.params)
+        return httpx.Response(200, json={"responseStatus": 200, "responseData": {"translatedText": "Bom dia"}})
+
+    async def go():
+        async with client_with(handler) as c:
+            return await MyMemoryTranslator(c).translate("Good morning", "en-pt")
+
+    run(go())
+    assert seen["langpair"] == "en|pt-BR"
+
+
+def test_llm_instruction_names_both_languages_in_order():
+    from app.translators import llm_instruction
+
+    assert "de inglês americano para português do Brasil" in llm_instruction("en-pt")
+    assert "de português do Brasil para inglês americano" in llm_instruction("pt-en")
+
+
+def test_groq_sends_direction_in_instruction():
+    def handler(request):
+        body = json.loads(request.content)
+        assert "de inglês americano para português do Brasil" in body["messages"][0]["content"]
+        answer = '{"translation": "Bom dia", "pairs": [["Good", "Bom"], ["morning", "dia"]]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
+
+    async def go():
+        async with client_with(handler) as c:
+            return await GroqTranslator(c, "k", model="m").translate("Good morning", "en-pt")
+
+    tr = run(go())
+    assert tr.text == "Bom dia"
+    assert tr.alignment == [((0, 4), (0, 3)), ((5, 12), (4, 7))]

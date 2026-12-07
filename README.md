@@ -1,8 +1,8 @@
-# Tradutor Fonético 🇧🇷 → 🇺🇸
+# Tradutor Fonético 🇧🇷 ⇄ 🇺🇸
 
 **🔗 Demo: https://tradutor-fonetico.onrender.com** (plano gratuito: a primeira visita pode levar ~1 min para o servidor acordar)
 
-Traduz português para inglês **enquanto você digita ou fala** e mostra como pronunciar:
+Traduz entre português e inglês, **nos dois sentidos, enquanto você digita ou fala**, e mostra como pronunciar o inglês. No modo inglês → português, você recebe a tradução e, logo abaixo, o seu texto em inglês com IPA, "como se lê" e a tabela palavra por palavra. A fonética é sempre do inglês, que é o idioma que se quer aprender a falar.
 
 ![Tela do Tradutor Fonético traduzindo "Onde fica o banheiro?" com IPA, pronúncia aportuguesada e tabela palavra por palavra](docs/screenshot.png)
 
@@ -35,6 +35,7 @@ flowchart LR
 - **Modelo descoberto, não fixado.** Sem `GROQ_MODEL`/`GEMINI_MODEL`, o app lista os modelos que a chave pode usar e escolhe um rápido ("instant" no Groq, "flash" no Gemini). Nomes de modelos de IA mudam rápido; fixar um no código é uma quebra agendada.
 - **Saída do LLM tratada como dado não confiável.** O texto do usuário vai delimitado e marcado como "só texto a traduzir"; a resposta precisa ser um JSON válido, ou o provedor seguinte da cadeia assume.
 - **Alinhamento palavra a palavra.** Os modelos devolvem pares (`["o banheiro", "the bathroom"]`) que o app converte em posições no texto. Palavras em inglês que vêm da mesma expressão ganham o mesmo `group`, e a tabela as mostra juntas ("Onde fica" → "Where is"): tradução não é palavra por palavra.
+- **Um contrato, dois sentidos.** O pedido leva `direction` (`pt-en` ou `en-pt`). Os provedores recebem o sentido; a montagem da resposta só decide qual lado do alinhamento é o inglês. Assim a fonética, o agrupamento e a tabela funcionam igual nos dois sentidos, sem código duplicado. O cache separa os sentidos ("no" em português não é "no" em inglês).
 - **Proteção da cota gratuita.** Cache LRU (o mesmo texto não é traduzido duas vezes) e limite de requisições por IP.
 - **Build reproduzível.** As dependências diretas ficam no `pyproject.toml`; todas as versões, inclusive as indiretas, ficam travadas no `uv.lock`. Isso nasceu de uma quebra real: uma dependência indireta do FastAPI saiu em versão nova e derrubou o CI sem nenhuma mudança no código. O CI usa `uv sync --locked` e confere se o `requirements.txt` (usado pelo Render) foi gerado a partir do lock.
 - **Voz sem custo.** Reconhecimento (`SpeechRecognition`) e síntese (`speechSynthesis`) usam as APIs do próprio navegador.
@@ -53,8 +54,10 @@ Com o app rodando, a documentação interativa da API fica em **`/docs`**, onde 
 `POST /api/translate`
 
 ```json
-{ "text": "Bom dia" }
+{ "text": "Bom dia", "direction": "pt-en" }
 ```
+
+`direction` é opcional (padrão `pt-en`). Com `"en-pt"`, o texto é em inglês e `translation` vem em português; `english`, `ipa`, `pron` e `words` continuam sendo do inglês.
 
 Resposta:
 
@@ -62,12 +65,14 @@ Resposta:
 {
   "source": "Bom dia",
   "translation": "Good morning",
+  "direction": "pt-en",
+  "english": "Good morning",
   "provider": "groq",
   "ipa": "ɡʊd ˈmɔɹnɪŋ",
   "pron": "gúd MÓR-ning",
   "words": [
-    { "en": "Good", "pt": "Bom", "ipa": "ɡʊd", "pron": "gúd" },
-    { "en": "morning", "pt": "dia", "ipa": "ˈmɔɹnɪŋ", "pron": "MÓR-ning" }
+    { "en": "Good", "pt": "Bom", "ipa": "ɡʊd", "pron": "gúd", "group": 0 },
+    { "en": "morning", "pt": "dia", "ipa": "ˈmɔɹnɪŋ", "pron": "MÓR-ning", "group": 1 }
   ],
   "unknown": []
 }

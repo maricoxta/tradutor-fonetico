@@ -17,6 +17,7 @@
 --mute:light-dark(#66625c,#a19c94);--rule:light-dark(#e2dfd8,#2e2d2a);--red:light-dark(#c8102e,#ff5a6e);--redbg:light-dark(#fbe9ec,#3a1a20)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:6px solid var(--ink);padding-top:14px;margin-bottom:24px}
@@ -63,6 +64,11 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 .hist button{border:0;border-bottom:1px solid var(--rule);border-radius:0;justify-content:space-between;width:100%;text-align:left;padding:10px 4px;min-height:48px;background:transparent}
 .hist b{font-weight:500}.hist i{color:var(--mute);font-style:normal;font-family:Literata,serif}
 .err{color:var(--red)}
+.dir{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 22px}
+.dir .lang{font:600 18px/1.2 Literata,Georgia,serif;min-width:6.5em}
+.dir .lang:last-child{color:var(--red)}
+#swap{width:48px;padding:0;justify-content:center;font-size:20px}
+#enText{font:600 22px/1.35 Literata,Georgia,serif}
 .entry.stale .en,.entry.stale dd,tbody.stale{opacity:.35;transition:opacity .2s}.entry.stale .note{color:var(--red)}
 .small{font-size:13px;color:var(--mute);margin-top:28px}.small a{color:inherit}
 .legend{font-size:15px;color:var(--mute);max-width:75ch;margin:0}.legend b{color:var(--red);font-family:Literata,serif}
@@ -73,15 +79,21 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 <body>
 <main class="band">
   <header>
-    <h1>Português → <span>English</span>, como se fala</h1>
-    <p class="sub">Tradução ao vivo, com IPA e pronúncia aportuguesada · <span id="prov">…</span></p>
+    <h1>Português ⇄ <span>English</span>, como se fala</h1>
+    <p class="sub">Tradução ao vivo nos dois sentidos, com IPA e pronúncia aportuguesada do inglês · <span id="prov">…</span></p>
   </header>
+
+  <div class="dir" role="group" aria-label="Sentido da tradução">
+    <span class="lang" id="srcName">Português</span>
+    <button id="swap" type="button" aria-label="Inverter idiomas" title="Inverter idiomas">⇄</button>
+    <span class="lang" id="tgtName">Inglês</span>
+  </div>
 
   <div class="grid">
     <section>
-      <p class="lbl"><span>Em português</span><span id="count">0/300</span></p>
+      <p class="lbl"><span id="srcLbl">Em português</span><span id="count">0/300</span></p>
       <div class="inbox">
-        <textarea id="pt" maxlength="300" placeholder="Digite ou fale uma palavra ou frase…" aria-label="Texto em português"></textarea>
+        <textarea id="src" maxlength="300" placeholder="Digite ou fale uma palavra ou frase…" aria-label="Texto em português"></textarea>
         <div class="bar">
           <button id="mic" type="button" hidden><span class="dot"></span><span id="micTxt">Falar</span></button>
           <button id="clear" type="button">Limpar</button>
@@ -94,10 +106,11 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
     </section>
 
     <section aria-live="polite">
-      <p class="lbl"><span>Em inglês</span></p>
+      <p class="lbl"><span id="tgtLbl">Em inglês</span></p>
       <div class="entry">
         <p class="en wait" id="en">A tradução aparece aqui enquanto você digita.</p>
         <dl style="margin:0">
+          <div class="row" id="enRow" hidden><dt>Em inglês</dt><dd id="enText"></dd></div>
           <div class="row"><dt>IPA (americano)</dt><dd class="ipa" id="ipa">—</dd></div>
           <div class="row"><dt>Como se lê</dt><dd class="pron" id="pron">—</dd></div>
         </dl>
@@ -113,7 +126,7 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 
   <h2>Palavra por palavra</h2>
   <table class="stack">
-    <thead><tr><th>Português</th><th>Inglês</th><th>IPA</th><th>Como se lê</th><th></th></tr></thead>
+    <thead><tr id="whead"><th>Português</th><th>Inglês</th><th>IPA</th><th>Como se lê</th><th></th></tr></thead>
     <tbody id="words"><tr><td colspan="5" class="empty">Digite algo para ver cada palavra separada.</td></tr></tbody>
   </table>
   <h2>Como ler a pronúncia</h2>
@@ -125,25 +138,64 @@ td .say{min-height:36px;padding:0 10px;font-size:13px}
 <script>
 {
 const $=id=>document.getElementById(id);
-const pt=$('pt'),st=$('status');
-const EX=['Bom dia, tudo bem?','Onde fica o banheiro?','Eu gostaria de um café','Obrigado pela ajuda','cachorro','pensamento'];
+const src=$('src'),st=$('status');
+// Sentido da tradução. Nos dois sentidos, a fonética é sempre do texto em inglês.
+const DIRS={
+  'pt-en':{src:'Português',tgt:'Inglês',srcLbl:'Em português',tgtLbl:'Em inglês',mic:'pt-BR',ph:'Digite ou fale em português…',aria:'Texto em português',
+    ex:['Bom dia, tudo bem?','Onde fica o banheiro?','Eu gostaria de um café','Obrigado pela ajuda','cachorro','pensamento']},
+  'en-pt':{src:'Inglês',tgt:'Português',srcLbl:'Em inglês',tgtLbl:'Em português',mic:'en-US',ph:'Type or speak in English…',aria:'Texto em inglês',
+    ex:['Good morning, how are you?','Where is the bathroom?','I would like a coffee','Thank you for your help','thought','through']},
+};
+let dir='pt-en';try{if(DIRS[localStorage.getItem('tf-dir')])dir=localStorage.getItem('tf-dir')}catch(e){}
 let ctrl=null,timer=null,last=null,reqId=0;
 let hist=[];try{hist=JSON.parse(localStorage.getItem('tf-hist')||'[]')}catch(e){}
 const setStatus=(t,err)=>{st.textContent=t;st.className='status'+(err?' err':'')};
 const slash=v=>v?`/${v}/`:'';
 
-$('chips').innerHTML=EX.map((e,i)=>`<button type="button" data-i="${i}">${e}</button>`).join('');
-$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;pt.value=EX[b.dataset.i];onInput(0)});
+function applyDir(){
+  const d=DIRS[dir];
+  $('srcName').textContent=d.src;$('tgtName').textContent=d.tgt;
+  $('srcLbl').textContent=d.srcLbl;$('tgtLbl').textContent=d.tgtLbl;
+  src.placeholder=d.ph;src.setAttribute('aria-label',d.aria);
+  $('chips').innerHTML=d.ex.map((e,i)=>`<button type="button" data-i="${i}">${e}</button>`).join('');
+  // a tabela começa pelo idioma digitado
+  $('whead').innerHTML=(dir==='pt-en'?'<th>Português</th><th>Inglês</th>':'<th>Inglês</th><th>Português</th>')+'<th>IPA</th><th>Como se lê</th><th></th>';
+  try{localStorage.setItem('tf-dir',dir)}catch(e){}
+}
+function setDir(d,text){
+  if(d===dir&&text===undefined)return;
+  dir=d;applyDir();
+  if(text!==undefined)src.value=text;
+  last=null;resetEntry();onInput(0);
+}
+$('swap').onclick=()=>{
+  const next=dir==='pt-en'?'en-pt':'pt-en';
+  // como nos tradutores conhecidos: a tradução atual vira o novo texto de entrada
+  const carry=last&&last.source===src.value.trim()?last.translation:undefined;
+  setDir(next,carry);src.focus();
+};
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;src.value=DIRS[dir].ex[b.dataset.i];onInput(0)});
+
+function resetEntry(){
+  const en=$('en');en.textContent='A tradução aparece aqui enquanto você digita.';en.classList.add('wait');
+  $('enRow').hidden=true;$('ipa').textContent='—';$('pron').textContent='—';$('note').textContent='';
+  for(const id of ['say','slow','copy'])$(id).disabled=true;
+  setStale(false);
+  $('words').innerHTML='<tr><td colspan="5" class="empty">Digite algo para ver cada palavra separada.</td></tr>';
+}
 
 function renderHist(){
   const h=$('hist');h.textContent='';
   if(!hist.length){h.innerHTML='<p class="empty" style="margin:0">Suas últimas traduções ficam aqui.</p>';return}
-  hist.forEach(x=>{const b=document.createElement('button');b.type='button';
-    const l=document.createElement('b');l.textContent=x.pt;const r=document.createElement('i');r.textContent=x.en;
-    b.append(l,r);b.onclick=()=>{pt.value=x.pt;onInput(0)};h.append(b)});
+  hist.forEach(x=>{
+    const d=x.dir||'pt-en',from=x.src??x.pt,to=x.out??x.en;
+    const b=document.createElement('button');b.type='button';
+    const l=document.createElement('b');l.textContent=from;const r=document.createElement('i');r.textContent=to;
+    b.title=d==='pt-en'?'Português → Inglês':'Inglês → Português';
+    b.append(l,r);b.onclick=()=>{if(d!==dir)setDir(d,from);else{src.value=from;onInput(0)}};h.append(b)});
 }
-function saveHist(p,en){
-  hist=[{pt:p,en},...hist.filter(x=>x.pt.toLowerCase()!==p.toLowerCase())].slice(0,8);
+function saveHist(from,out){
+  hist=[{src:from,out,dir},...hist.filter(x=>!((x.src??x.pt).toLowerCase()===from.toLowerCase()&&(x.dir||'pt-en')===dir))].slice(0,8);
   try{localStorage.setItem('tf-hist',JSON.stringify(hist))}catch(e){}
   renderHist();
 }
@@ -151,6 +203,8 @@ function saveHist(p,en){
 function render(r){
   last=r;
   const en=$('en');en.textContent=r.translation||'—';en.classList.remove('wait');
+  // em en-pt, a tradução grande é em português; o inglês digitado aparece logo abaixo
+  $('enRow').hidden=r.direction!=='en-pt';$('enText').textContent=r.english;
   $('ipa').textContent=slash(r.ipa)||'—';
   $('pron').textContent=r.pron||'—';
   $('note').textContent=r.unknown.length?`Sem fonética no dicionário: ${r.unknown.join(', ')}`:'';
@@ -162,8 +216,9 @@ function render(r){
     const cont=i>0&&r.words[i-1].group===w.group;
     const joinNext=i<r.words.length-1&&r.words[i+1].group===w.group;
     if(cont)tr.classList.add('cont');if(joinNext)tr.classList.add('join');
-    [cont?'':(w.pt||'—'),w.en,slash(w.ipa),w.pron||'?'].forEach((v,j)=>{
-      const td=document.createElement('td');td.textContent=v;if(j==0)td.className='pt';if(j==2)td.className='ipa';if(j==3)td.className='pr';tr.append(td)});
+    const ptCell={v:cont?'':(w.pt||'—'),c:'pt'},enCell={v:w.en,c:''};
+    const cells=[...(r.direction==='en-pt'?[enCell,ptCell]:[ptCell,enCell]),{v:slash(w.ipa),c:'ipa'},{v:w.pron||'?',c:'pr'}];
+    cells.forEach(({v,c})=>{const td=document.createElement('td');td.textContent=v;if(c)td.className=c;tr.append(td)});
     const td=document.createElement('td');
     if(canSpeak){const b=document.createElement('button');b.type='button';b.className='say';b.textContent='▶ Ouvir';b.onclick=()=>speak(w.en,1);td.append(b)}
     tr.append(td);tb.append(tr);
@@ -179,11 +234,11 @@ function setStale(on){
 }
 
 async function translate(text,retry=false){
-  if(ctrl)ctrl.abort();ctrl=new AbortController();const id=++reqId;
+  if(ctrl)ctrl.abort();ctrl=new AbortController();const id=++reqId;const d=dir;
   setStatus(retry?'Tentando de novo…':'Traduzindo…');
   const slow=setTimeout(()=>{if(id===reqId)setStatus('O tradutor está demorando…')},4000);
   try{
-    const res=await fetch('/api/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text}),signal:ctrl.signal});
+    const res=await fetch('/api/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,direction:d}),signal:ctrl.signal});
     const data=await res.json().catch(()=>({}));
     if(id!==reqId)return;
     if(!res.ok){
@@ -201,16 +256,16 @@ async function translate(text,retry=false){
 }
 
 function onInput(delay=900){
-  const v=pt.value;$('count').textContent=`${v.length}/300`;
+  const v=src.value;$('count').textContent=`${v.length}/300`;
   clearTimeout(timer);
   if(!v.trim()){if(ctrl)ctrl.abort();reqId++;setStatus('Pronto');return}
   setStatus('Digitando…');
   timer=setTimeout(()=>translate(v),delay);
 }
-pt.addEventListener('input',()=>onInput());
-$('clear').onclick=()=>{pt.value='';onInput();pt.focus()};
+src.addEventListener('input',()=>onInput());
+$('clear').onclick=()=>{src.value='';onInput();src.focus()};
 
-// áudio: síntese de voz do próprio navegador (gratuita)
+// áudio: síntese de voz do próprio navegador (gratuita); sempre lê o inglês
 const canSpeak='speechSynthesis' in window;
 if(!canSpeak){$('say').hidden=$('slow').hidden=true}
 function speak(text,rate){
@@ -220,25 +275,27 @@ function speak(text,rate){
   const v=speechSynthesis.getVoices().find(v=>v.lang==='en-US');if(v)u.voice=v;
   speechSynthesis.speak(u);
 }
-$('say').onclick=()=>speak(last?.translation,1);
-$('slow').onclick=()=>speak(last?.translation,0.7);
+$('say').onclick=()=>speak(last?.english,1);
+$('slow').onclick=()=>speak(last?.english,0.7);
 $('copy').onclick=async()=>{
   if(!last)return;
   try{await navigator.clipboard.writeText(`${last.source}\n${last.translation}\n${slash(last.ipa)}\n${last.pron}`);
     $('copy').textContent='Copiado ✓';setTimeout(()=>$('copy').textContent='Copiar',1500)}catch(e){setStatus('Não foi possível copiar',1)}
 };
 
-// microfone: reconhecimento de voz do navegador (Chrome/Edge)
+// microfone: reconhecimento de voz do navegador (Chrome/Edge), no idioma de entrada
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SR){
-  const rec=new SR();rec.lang='pt-BR';rec.interimResults=true;rec.continuous=true;
+  const rec=new SR();rec.interimResults=true;rec.continuous=true;
   let base='',listening=false;
   $('mic').hidden=false;
   $('mic').onclick=()=>{
     if(listening){rec.stop();return}
-    base=pt.value?pt.value.replace(/\s*$/,' '):'';
+    rec.lang=DIRS[dir].mic;
+    base=src.value?src.value.replace(/\s*$/,' '):'';
     try{rec.start()}catch(e){}
   };
+  $('swap').addEventListener('click',()=>{if(listening)rec.stop()});
   rec.onstart=()=>{listening=true;$('mic').classList.add('on');$('micTxt').textContent='Parar';setStatus('Ouvindo…')};
   rec.onend=()=>{listening=false;$('mic').classList.remove('on');$('micTxt').textContent='Falar'};
   rec.onerror=e=>{if(e.error==='not-allowed'){$('mic').hidden=true;setStatus('Microfone não autorizado; use o teclado',1)}};
@@ -248,13 +305,14 @@ if(SR){
       const t=e.results[i][0].transcript;
       if(e.results[i].isFinal)base=(base+t).replace(/\s*$/,' ');else interim+=t;
     }
-    pt.value=(base+interim).trim().slice(0,300);onInput(interim?450:250);
+    src.value=(base+interim).trim().slice(0,300);onInput(interim?450:250);
   };
 }
 
 fetch('/api/health').then(r=>r.json()).then(d=>{$('prov').textContent=({groq:'Groq',gemini:'Gemini',mymemory:'MyMemory'})[d.provider]||d.provider}).catch(()=>{$('prov').textContent='offline'});
+applyDir();
 renderHist();
-pt.focus();
+src.focus();
 }
 </script>
 </body>

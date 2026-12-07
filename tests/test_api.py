@@ -11,7 +11,8 @@ class FakeTranslator:
     def __init__(self, result=None, error=False):
         self.result, self.error = result, error
 
-    async def translate(self, text):
+    async def translate(self, text, direction="pt-en"):
+        self.direction = direction
         if self.error:
             raise TranslationError("down")
         return self.result
@@ -86,3 +87,22 @@ def test_rate_limit(client):
 def test_health_and_static_page(client):
     assert client.get("/api/health").json()["status"] == "ok"
     assert "Tradutor fonético" in client.get("/").text
+
+
+
+def test_en_pt_phonetics_are_of_the_typed_english(client):
+    # Digita em inglês, recebe português; a fonética e a tabela são do inglês digitado
+    fake = FakeTranslator(Translation("Bom dia", "fake", [((0, 4), (0, 3)), ((5, 12), (4, 7))]))
+    use(fake)
+    data = client.post("/api/translate", json={"text": "Good morning", "direction": "en-pt"}).json()
+    assert fake.direction == "en-pt"
+    assert data["translation"] == "Bom dia"
+    assert data["english"] == "Good morning"
+    assert data["pron"] == "gúd MÓR-ning"
+    assert [(w["en"], w["pt"]) for w in data["words"]] == [("Good", "Bom"), ("morning", "dia")]
+
+
+def test_direction_defaults_to_pt_en_and_rejects_unknown(client):
+    use(FakeTranslator(Translation("Hi", "fake")))
+    assert client.post("/api/translate", json={"text": "Oi"}).json()["direction"] == "pt-en"
+    assert client.post("/api/translate", json={"text": "Oi", "direction": "pt-fr"}).status_code == 422
