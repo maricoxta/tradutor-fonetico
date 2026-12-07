@@ -255,7 +255,7 @@ async function translate(text,retry=false){
   }finally{clearTimeout(slow)}
 }
 
-function onInput(delay=900){
+function onInput(delay=1200){
   const v=src.value;$('count').textContent=`${v.length}/300`;
   clearTimeout(timer);
   if(!v.trim()){if(ctrl)ctrl.abort();reqId++;setStatus('Pronto');return}

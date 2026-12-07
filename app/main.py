@@ -209,7 +209,9 @@ async def translate(
         tr = await translator.translate(text, body.direction)
     except TranslationError as exc:
         log.error("Tradução falhou: %s", exc)
-        raise HTTPException(502, "Serviço de tradução indisponível. Tente de novo.") from exc
+        # O motivo (ex.: "Groq: limite de uso atingido · Gemini: demorou demais") não tem
+        # dados sensíveis e ajuda quem usa a entender a falha sem abrir o log.
+        raise HTTPException(502, f"Não consegui traduzir agora ({exc.reason}). Tente de novo em alguns segundos.") from exc
     return build_response(text, tr, body.direction)
 
 

@@ -34,7 +34,46 @@ LANG_NAMES = {"pt": "português do Brasil", "en": "inglês americano"}
 
 
 class TranslationError(Exception):
-    """O provedor não conseguiu traduzir (rede, cota, chave inválida...)."""
+    """O provedor não conseguiu traduzir (rede, cota, chave inválida...).
+
+    message: detalhe técnico para o log. reason: motivo curto, em português, que
+    pode ser mostrado ao usuário. status/retry_after: vêm da resposta HTTP, quando há.
+    """
+
+    def __init__(self, message: str, *, reason: str = "resposta inválida",
+                 status: int | None = None, retry_after: float | None = None):
+        super().__init__(message)
+        self.reason, self.status, self.retry_after = reason, status, retry_after
+
+
+def friendly_reason(status: int | None, exc: Exception | None = None) -> str:
+    if status == 429:
+        return "limite de uso atingido"
+    if status in (401, 403):
+        return "chave recusada"
+    if isinstance(exc, httpx.TimeoutException):
+        return "demorou demais"
+    if status is not None and status >= 500:
+        return "fora do ar"
+    if status is not None:
+        return f"erro HTTP {status}"
+    if isinstance(exc, httpx.HTTPError):
+        return "sem conexão"
+    return "resposta inválida"
+
+
+def provider_error(label: str, exc: Exception) -> TranslationError:
+    """Converte uma exceção de rede/formato em TranslationError, guardando o status
+    HTTP e o cabeçalho Retry-After (quanto tempo o provedor pede para esperar)."""
+    status = retry_after = None
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        try:
+            retry_after = float(exc.response.headers.get("retry-after", ""))
+        except ValueError:
+            pass
+    return TranslationError(f"{label}: {describe(exc)}", reason=friendly_reason(status, exc),
+                            status=status, retry_after=retry_after)
 
 
 def describe(exc: Exception) -> str:
@@ -83,14 +122,16 @@ class MyMemoryTranslator:
             resp.raise_for_status()
             data = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise TranslationError(f"MyMemory: {describe(exc)}") from exc
+            raise provider_error("MyMemory", exc) from exc
 
         # A MyMemory responde HTTP 200 mesmo com erro; o status real vem no corpo.
         if int(data.get("responseStatus", 0)) != 200:
-            raise TranslationError(f"MyMemory: {data.get('responseDetails', 'erro desconhecido')}")
+            status = int(data.get("responseStatus", 0)) or None
+            raise TranslationError(f"MyMemory: {data.get('responseDetails', 'erro desconhecido')}",
+                                   reason=friendly_reason(status), status=status)
         translated = data["responseData"]["translatedText"]
         if translated.upper().startswith("MYMEMORY WARNING"):
-            raise TranslationError("MyMemory: cota diária esgotada")
+            raise TranslationError("MyMemory: cota diária esgotada", reason="limite de uso atingido", status=429)
         return Translation(text=translated, provider=self.name)
 
 
@@ -206,9 +247,9 @@ class GeminiTranslator:
             resp.raise_for_status()
             chosen = self.pick_model(resp.json().get("models", []))
         except (httpx.HTTPError, ValueError) as exc:
-            raise TranslationError(f"Gemini (listar modelos): {describe(exc)}") from exc
+            raise provider_error("Gemini (listar modelos)", exc) from exc
         if not chosen:
-            raise TranslationError("Gemini: nenhum modelo flash disponível para esta chave")
+            raise TranslationError("Gemini: nenhum modelo flash disponível para esta chave", reason="sem modelo disponível")
         log.info("Gemini: usando o modelo %s", chosen)
         self._model = chosen
         return chosen
@@ -242,7 +283,7 @@ class GeminiTranslator:
             # Junta só as partes de resposta (ignora eventuais partes de "pensamento")
             raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
-            raise TranslationError(f"Gemini: {describe(exc)}") from exc
+            raise provider_error("Gemini", exc) from exc
         finally:
             # Latência de cada chamada (sem o texto): base para monitorar o provedor
             log.info("Gemini: %s em %.1f s", model, time.perf_counter() - started)
@@ -258,8 +299,9 @@ class GroqTranslator:
 
     name = "groq"
     BASE = "https://api.groq.com/openai/v1"
-    # Prioridade na escolha automática: modelos "instant" (pequenos e rápidos) e
-    # depois "versatile". Modelos de áudio, visão, moderação ou que raciocinam
+    # Prioridade na escolha automática: "versatile" (maior, traduz bem melhor e no
+    # Groq continua rápido) e depois "instant" (menor; errava frases simples, como
+    # "você pode agora?" -> "can you now?"). Modelos de áudio, visão, moderação ou que raciocinam
     # antes de responder ficam de fora: são lentos ou não servem para traduzir.
     _SKIP = re.compile(r"whisper|tts|guard|vision|embed|playai|orpheus|compound|r1|reason|qwq|preview", re.I)
 
@@ -271,7 +313,7 @@ class GroqTranslator:
     @classmethod
     def pick_model(cls, models: list[dict]) -> str | None:
         ids = [m["id"] for m in models if m.get("active", True) and not cls._SKIP.search(m.get("id", ""))]
-        for kind in ("instant", "versatile"):
+        for kind in ("versatile", "instant"):
             pool = sorted(i for i in ids if kind in i)
             if pool:
                 return pool[-1]  # ordem alfabética ~ versão mais nova
@@ -285,9 +327,9 @@ class GroqTranslator:
             resp.raise_for_status()
             chosen = self.pick_model(resp.json().get("data", []))
         except (httpx.HTTPError, ValueError) as exc:
-            raise TranslationError(f"Groq (listar modelos): {describe(exc)}") from exc
+            raise provider_error("Groq (listar modelos)", exc) from exc
         if not chosen:
-            raise TranslationError("Groq: nenhum modelo rápido encontrado; defina GROQ_MODEL")
+            raise TranslationError("Groq: nenhum modelo encontrado; defina GROQ_MODEL", reason="sem modelo disponível")
         log.info("Groq: usando o modelo %s", chosen)
         self._model = chosen
         return chosen
@@ -311,28 +353,50 @@ class GroqTranslator:
             resp.raise_for_status()
             raw = resp.json()["choices"][0]["message"]["content"]
         except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
-            raise TranslationError(f"Groq: {describe(exc)}") from exc
+            raise provider_error("Groq", exc) from exc
         finally:
             log.info("Groq: %s em %.1f s", model, time.perf_counter() - started)
         return parse_llm_answer(self.name, text, raw)
 
 
-class FallbackTranslator:
-    """Tenta cada provedor em ordem; o primeiro que responder vence."""
+DISPLAY = {"groq": "Groq", "gemini": "Gemini", "mymemory": "MyMemory"}
 
-    def __init__(self, *translators: Translator):
+
+class FallbackTranslator:
+    """Tenta cada provedor em ordem; o primeiro que responder vence.
+
+    Quando um provedor responde 429 (limite de uso), ele fica em pausa pelo tempo
+    que pediu (Retry-After) ou 30 s: não adianta insistir, e cada tentativa
+    inútil soma segundos de espera para o usuário.
+    """
+
+    DEFAULT_COOLDOWN = 30.0
+
+    def __init__(self, *translators: Translator, clock=time.monotonic):
         self._translators = translators
         self.name = translators[0].name
+        self._clock = clock
+        self._paused_until: dict[str, float] = {}
 
     async def translate(self, text: str, direction: Direction = "pt-en") -> Translation:
-        errors = []
+        problems: list[str] = []
         for tr in self._translators:
+            label = DISPLAY.get(tr.name, tr.name)
+            wait = self._paused_until.get(tr.name, 0) - self._clock()
+            if wait > 0:
+                problems.append(f"{label}: em pausa por limite de uso (mais {wait:.0f} s)")
+                continue
             try:
                 return await tr.translate(text, direction)
             except TranslationError as exc:
                 log.warning("%s falhou: %s", tr.name, exc)
-                errors.append(str(exc))
-        raise TranslationError("; ".join(errors))
+                if exc.status == 429:
+                    pause = exc.retry_after or self.DEFAULT_COOLDOWN
+                    self._paused_until[tr.name] = self._clock() + pause
+                    log.warning("%s em pausa por %.0f s", tr.name, pause)
+                problems.append(f"{label}: {exc.reason}")
+        summary = " · ".join(problems)
+        raise TranslationError(f"todos os provedores falharam: {summary}", reason=summary)
 
 
 class CachedTranslator:

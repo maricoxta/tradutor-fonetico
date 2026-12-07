@@ -161,7 +161,7 @@ def test_gemini_uses_configured_model_and_rejects_bad_json():
 def test_fallback_chain_reports_all_errors():
     with pytest.raises(TranslationError) as info:
         run(FallbackTranslator(Fake("a", fail=True), Fake("b", fail=True)).translate("oi"))
-    assert str(info.value) == "boom; boom"
+    assert info.value.reason == "a: resposta inválida · b: resposta inválida"
 
 
 def test_gemini_disables_thinking_and_falls_back_when_refused():
@@ -212,7 +212,7 @@ def test_gemini_timeout_becomes_translation_error():
 from app.translators import GroqTranslator  # noqa: E402
 
 
-def test_groq_pick_model_prefers_instant_and_skips_non_chat():
+def test_groq_pick_model_prefers_versatile_and_skips_non_chat():
     models = [
         {"id": "whisper-large-v3", "active": True},
         {"id": "llama-guard-4-12b", "active": True},
@@ -221,11 +221,11 @@ def test_groq_pick_model_prefers_instant_and_skips_non_chat():
         {"id": "llama-3.1-8b-instant", "active": True},
         {"id": "llama-9.9-8b-instant", "active": False},
     ]
-    assert GroqTranslator.pick_model(models) == "llama-3.1-8b-instant"
+    assert GroqTranslator.pick_model(models) == "llama-3.3-70b-versatile"
 
 
-def test_groq_pick_model_falls_back_to_versatile():
-    assert GroqTranslator.pick_model([{"id": "llama-3.3-70b-versatile"}]) == "llama-3.3-70b-versatile"
+def test_groq_pick_model_falls_back_to_instant():
+    assert GroqTranslator.pick_model([{"id": "llama-3.1-8b-instant"}]) == "llama-3.1-8b-instant"
 
 
 def test_groq_translate_sends_bearer_and_json_mode():
@@ -310,3 +310,68 @@ def test_groq_sends_direction_in_instruction():
     tr = run(go())
     assert tr.text == "Bom dia"
     assert tr.alignment == [((0, 4), (0, 3)), ((5, 12), (4, 7))]
+
+
+
+# ---------- erros com motivo e pausa por limite de uso ----------
+
+class Limited:
+    """Provedor que responde 429 com Retry-After, como um plano gratuito no limite."""
+
+    def __init__(self, name, retry_after=None):
+        self.name, self.retry_after, self.calls = name, retry_after, 0
+
+    async def translate(self, text, direction="pt-en"):
+        self.calls += 1
+        raise TranslationError(f"{self.name}: HTTP 429", reason="limite de uso atingido",
+                               status=429, retry_after=self.retry_after)
+
+
+def test_rate_limited_provider_is_paused_then_retried():
+    now = [100.0]
+    groq, backup = Limited("groq", retry_after=10), Fake("gemini")
+    chain = FallbackTranslator(groq, backup, clock=lambda: now[0])
+
+    run(chain.translate("um"))
+    run(chain.translate("dois"))  # dentro dos 10 s: o Groq nem é chamado
+    assert (groq.calls, backup.calls) == (1, 2)
+
+    now[0] += 11  # passou o Retry-After: volta a tentar
+    run(chain.translate("três"))
+    assert groq.calls == 2
+
+
+def test_pause_shows_in_reason_and_defaults_to_30s():
+    now = [0.0]
+    chain = FallbackTranslator(Limited("groq"), Fake("gemini", fail=True), clock=lambda: now[0])
+    with pytest.raises(TranslationError) as first:
+        run(chain.translate("um"))
+    assert first.value.reason == "Groq: limite de uso atingido · Gemini: resposta inválida"
+
+    now[0] += 5
+    with pytest.raises(TranslationError) as second:
+        run(chain.translate("dois"))
+    assert second.value.reason.startswith("Groq: em pausa por limite de uso (mais 25 s)")
+
+
+def test_provider_error_reads_status_and_retry_after():
+    async def go():
+        async with client_with(lambda r: httpx.Response(429, headers={"retry-after": "7"})) as c:
+            await GroqTranslator(c, "k", model="m").translate("oi")
+
+    with pytest.raises(TranslationError) as info:
+        run(go())
+    assert (info.value.status, info.value.retry_after, info.value.reason) == (429, 7.0, "limite de uso atingido")
+
+
+def test_timeout_reason_is_friendly():
+    def handler(request):
+        raise httpx.ReadTimeout("lento", request=request)
+
+    async def go():
+        async with client_with(handler) as c:
+            await GeminiTranslator(c, "k", model="m").translate("oi")
+
+    with pytest.raises(TranslationError) as info:
+        run(go())
+    assert info.value.reason == "demorou demais"

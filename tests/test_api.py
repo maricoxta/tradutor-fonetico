@@ -106,3 +106,18 @@ def test_direction_defaults_to_pt_en_and_rejects_unknown(client):
     use(FakeTranslator(Translation("Hi", "fake")))
     assert client.post("/api/translate", json={"text": "Oi"}).json()["direction"] == "pt-en"
     assert client.post("/api/translate", json={"text": "Oi", "direction": "pt-fr"}).status_code == 422
+
+
+
+def test_502_explains_why(client):
+    class Down:
+        name = "fake"
+
+        async def translate(self, text, direction="pt-en"):
+            raise TranslationError("detalhe técnico", reason="Groq: limite de uso atingido · Gemini: demorou demais")
+
+    use(Down())
+    r = client.post("/api/translate", json={"text": "vinte"})
+    assert r.status_code == 502
+    assert "Groq: limite de uso atingido · Gemini: demorou demais" in r.json()["detail"]
+    assert "detalhe técnico" not in r.json()["detail"]
