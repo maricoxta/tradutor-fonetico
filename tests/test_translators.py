@@ -320,6 +320,14 @@ def test_llm_instruction_names_both_languages_in_order():
     assert "de português do Brasil para inglês americano" in llm_instruction("pt-en")
 
 
+def test_llm_instruction_asks_for_idiomatic_translation_in_each_direction():
+    from app.translators import llm_instruction
+
+    assert "I'm starving" in llm_instruction("pt-en")
+    assert "chovendo canivete" in llm_instruction("en-pt")
+    assert "sem acentos" in llm_instruction("pt-en")
+
+
 def test_groq_sends_direction_in_instruction():
     def handler(request):
         body = json.loads(request.content)
