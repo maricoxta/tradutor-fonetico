@@ -335,10 +335,16 @@ class GroqTranslator:
     @classmethod
     def pick_model(cls, models: list[dict]) -> str | None:
         ids = cls.chat_models(models)
+        def size(i: str) -> float:
+            # Tamanho em bilhões de parâmetros ("gpt-oss-120b" -> 120). Na ordem
+            # alfabética "20b" vem depois de "120b"; o maior costuma traduzir melhor.
+            m = re.search(r"(\d+(?:\.\d+)?)b\b", i.lower())
+            return float(m.group(1)) if m else 0.0
+
         for kind in ("versatile", "instant", *cls._FAMILIES):
             pool = [i for i in ids if kind in i.lower()]
             if pool:
-                return pool[-1]  # ordem alfabética ~ versão mais nova
+                return max(pool, key=lambda i: (size(i), i))
         return ids[0] if ids else None
 
     async def model(self) -> str:

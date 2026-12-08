@@ -246,6 +246,12 @@ def test_groq_pick_model_falls_back_to_instant():
     assert GroqTranslator.pick_model([{"id": "llama-3.1-8b-instant"}]) == "llama-3.1-8b-instant"
 
 
+def test_groq_pick_model_prefers_biggest_in_family():
+    # Lista real de uma conta (dez/2026): sem versatile/instant
+    models = [{"id": i} for i in ("allam-2-7b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")]
+    assert GroqTranslator.pick_model(models) == "openai/gpt-oss-120b"
+
+
 def test_groq_translate_sends_bearer_and_json_mode():
     seen = []
 
