@@ -1,0 +1,38 @@
+name: Eval de tradução
+
+# Só roda quando acionado à mão (aba Actions -> "Eval de tradução" -> Run workflow),
+# nunca em push: cada execução gasta cota gratuita do Groq e do Gemini.
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'Opcional: limitar modelos (ex.: groq:openai/gpt-oss-120b,gemini:auto). Vazio = todos.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install uv==0.13.13
+      - run: uv sync --locked --no-dev
+      - name: Roda o eval
+        env:
+          # Secrets do repositório: o GitHub esconde os valores nos logs
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EVAL_MODELS: ${{ inputs.models }}
+        run: uv run --no-dev python -m evals.run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultado-eval
+          path: evals/resultados/
