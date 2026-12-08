@@ -20,10 +20,3 @@ jobs:
         run: uv sync --locked
       - name: Testes
         run: uv run pytest -q
-      - name: requirements.txt (Render) está em dia com o uv.lock?
-        run: |
-          scripts/export-requirements.sh
-          git diff --exit-code requirements.txt || {
-            echo "::error::requirements.txt desatualizado. Rode scripts/export-requirements.sh e faça commit."
-            exit 1
-          }

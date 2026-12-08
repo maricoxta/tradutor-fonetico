@@ -149,7 +149,7 @@ class RateLimiter:
 
 
 def client_ip(request: Request) -> str:
-    # Na hospedagem (Vercel, Render) o app fica atrás de um proxy, que informa o IP real neste cabeçalho.
+    # Na Vercel o app fica atrás de um proxy, que informa o IP real neste cabeçalho.
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()
