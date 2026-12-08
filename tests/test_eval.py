@@ -58,6 +58,6 @@ def test_run_model_and_markdown_report():
     report = asyncio.run(ev.run_model("fake:m", fake, cases, delay=0))
     assert report.hits == 1 and report.errors == 1
     md = ev.markdown([report], cases)
-    assert "| `fake:m` | **1/2** |" in md
+    assert "| `fake:m` | **1/2** | 100% |" in md
     assert "✅ I'm not in the mood today" in md
     assert "❌ erro: demorou demais" in md

@@ -44,6 +44,29 @@ flowchart LR
 - **Hospedagem sem "acordar".** O app começou no Render gratuito, que desliga o servidor depois de 15 min sem uso: a primeira visita levava ~50 s. Na Vercel, o FastAPI roda como função serverless (sobe em ~1 s quando está fria) e a página sai da CDN, então abre na hora. Nenhuma linha de código mudou: a Vercel detecta o `app` em `app/main.py`.
 - **Voz sem custo.** Reconhecimento (`SpeechRecognition`) e síntese (`speechSynthesis`) usam as APIs do próprio navegador.
 
+## Avaliação da tradução (eval)
+
+Trocar de modelo ou mexer na instrução olhando uma frase por vez é palpite. Por isso o projeto tem um eval: 17 frases coloquiais nos dois sentidos ("tô de boa", "pisou na bola", "break a leg"...) em [`evals/casos.json`](evals/casos.json). Cada frase traz as expressões que contam como acerto e as traduções literais que contam como erro ("stepped on the ball"). A régua é determinística, então cada nota é explicável e reproduzível; um "LLM juiz" avaliaria nuances, mas com nota variável e uma chamada extra por frase. Um teste garante que nenhuma frase do eval aparece na instrução do modelo, para ele não "colar" a resposta.
+
+O eval roda no GitHub Actions, só quando acionado à mão (**Actions → Eval de tradução → Run workflow**), com as chaves nos *secrets* do repositório. Ele testa todos os modelos de conversa da conta do Groq e o Gemini.
+
+Resultado (dez/2026):
+
+| Modelo | Acertos | Qualidade (acertos/respondidas) | Latência mediana | Pior latência |
+|---|---|---|---|---|
+| `groq:openai/gpt-oss-120b` ⭐ | **17/17** | 100% | 0,8 s | 1,8 s |
+| `groq:openai/gpt-oss-20b` | 16/17 | 100% | 0,6 s | 0,7 s |
+| `groq:qwen/qwen3.8-27b` | 16/17 | 100% | 0,3 s | 40,5 s |
+| `gemini:gemini-3.5-flash-lite` | 16/17 | 100% | 5,4 s | 12,7 s |
+| `groq:allam-2-7b` | 11/17 | 65% | 0,3 s | 1,1 s |
+
+O que os dados mostraram:
+
+- **O modelo em produção (gpt-oss-120b) foi o único sem nenhuma falha**, com latência baixa e estável. A escolha deixou de ser intuição.
+- **Qualidade e confiabilidade são métricas diferentes.** Os três seguintes traduziram certo tudo o que responderam; perderam pontos por erro de infraestrutura: limite de uso (qwen, que esperou 40 s em retentativas), resposta JSON inválida (gpt-oss-20b) e indisponibilidade (Gemini). Num tradutor ao vivo, a pior latência importa tanto quanto a média.
+- **A instrução pesa mais que o tamanho do modelo.** Antes da instrução pedir tradução idiomática, o próprio gpt-oss-120b traduzia "hoje não estou disposta" como "today I'm not willing"; depois, todos os modelos razoáveis acertaram.
+- **A régua também erra.** Na primeira execução, "I've got this" (para "pode deixar que eu resolvo") e "didn't go well" (para "deu ruim") contaram como erro, mas são traduções corretas. Corrigi a régua e recalculei as notas **sobre as mesmas respostas**, sem rodar de novo, para não misturar a mudança da régua com a variação natural do modelo.
+
 ## Um pouco sobre APIs (o que acontece numa tradução)
 
 1. O navegador envia uma **requisição HTTP POST** para o nosso backend com o corpo `{"text": "Bom dia"}`.
@@ -148,11 +171,13 @@ app/
   translators.py   # Groq, Gemini, MyMemory, fallback e cache
   phonetics.py     # CMUdict → sílabas → IPA e pronúncia aportuguesada
   static/index.html
-tests/             # pytest: fonética, provedores (HTTP simulado) e API
+evals/             # eval de tradução: casos.json (frases e régua) e run.py
+tests/             # pytest: fonética, provedores (HTTP simulado), API e régua do eval
 pyproject.toml     # dependências diretas
 uv.lock            # versões travadas de todas as dependências
 docs/screenshot.png
-.github/workflows/ci.yml
+.github/workflows/ci.yml    # testes a cada push
+.github/workflows/eval.yml  # eval, acionado à mão
 ```
 
 ## Limitações e próximos passos

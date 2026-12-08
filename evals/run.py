@@ -154,14 +154,19 @@ def markdown(reports: list[ModelReport], cases: list[dict]) -> str:
     lines = [
         f"## Eval de tradução ({n} casos)",
         "",
-        "| Modelo | Acertos | Latência mediana | Pior latência | Erros | Alinhamento |",
-        "|---|---|---|---|---|---|",
+        "| Modelo | Acertos | Qualidade (acertos/respondidas) | Latência mediana | Pior latência | Erros | Alinhamento |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in sorted(reports, key=lambda r: (-r.hits, r.latency()[0])):
         med, worst = r.latency()
-        lines.append(f"| `{r.model}` | **{r.hits}/{n}** | {med:.1f} s | {worst:.1f} s | {r.errors} | {r.alignment():.0%} |")
+        answered = n - r.errors
+        quality = f"{r.hits / answered:.0%}" if answered else "-"
+        lines.append(f"| `{r.model}` | **{r.hits}/{n}** | {quality} | {med:.1f} s | {worst:.1f} s | {r.errors} | {r.alignment():.0%} |")
 
-    lines += ["", "### Caso a caso", "", "| Caso | " + " | ".join(f"`{r.model}`" for r in reports) + " |",
+    lines += ["", "Acertos mede o resultado de ponta a ponta. Qualidade separa a tradução da "
+              "confiabilidade: ignora as chamadas que deram erro (limite de uso, HTTP, tempo). "
+              "A latência inclui as esperas por limite de uso (429).",
+              "", "### Caso a caso", "", "| Caso | " + " | ".join(f"`{r.model}`" for r in reports) + " |",
               "|---|" + "---|" * len(reports)]
     for i, case in enumerate(cases):
         cells = []
