@@ -47,7 +47,7 @@ flowchart LR
 
 ## Avaliação da tradução (eval)
 
-Trocar de modelo ou mexer na instrução olhando uma frase por vez é palpite. Por isso o projeto tem um eval: 21 frases coloquiais nos dois sentidos ("tô de boa", "pisou na bola", "break a leg"...) em [`evals/casos.json`](evals/casos.json). Cada frase traz as expressões que contam como acerto e as traduções literais que contam como erro ("stepped on the ball"). A régua é determinística, então cada nota é explicável e reproduzível; um "LLM juiz" avaliaria nuances, mas com nota variável e uma chamada extra por frase. Um teste garante que nenhuma frase do eval aparece na instrução do modelo, para ele não "colar" a resposta.
+Trocar de modelo ou mexer na instrução olhando uma frase por vez é palpite. Por isso o projeto tem um eval: 22 frases coloquiais nos dois sentidos ("tô de boa", "pisou na bola", "break a leg"...) em [`evals/casos.json`](evals/casos.json). Cada frase traz as expressões que contam como acerto e as traduções literais que contam como erro ("stepped on the ball"). A régua é determinística, então cada nota é explicável e reproduzível; um "LLM juiz" avaliaria nuances, mas com nota variável e uma chamada extra por frase. Um teste garante que nenhuma frase do eval aparece na instrução do modelo, para ele não "colar" a resposta.
 
 O eval roda no GitHub Actions, só quando acionado à mão (**Actions → Eval de tradução → Run workflow**), com as chaves nos *secrets* do repositório. Ele testa todos os modelos de conversa da conta do Groq e o Gemini.
 
