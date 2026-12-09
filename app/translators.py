@@ -326,7 +326,6 @@ class GroqTranslator:
     Modelo: GROQ_MODEL, ou o mais rápido disponível para a chave (descoberto pela API).
     """
 
-    name = "groq"
     BASE = "https://api.groq.com/openai/v1"
     # Prioridade na escolha automática: "versatile" (maior, traduz bem melhor e no
     # Groq continua rápido) e depois "instant" (menor; errava frases simples, como
@@ -334,10 +333,19 @@ class GroqTranslator:
     # antes de responder ficam de fora: são lentos ou não servem para traduzir.
     _SKIP = re.compile(r"whisper|tts|guard|vision|embed|playai|orpheus|compound|r1|reason|qwq|preview", re.I)
 
-    def __init__(self, client: httpx.AsyncClient, key: str, model: str | None = None):
+    def __init__(self, client: httpx.AsyncClient, key: str, model: str | None = None,
+                 *, reserve: bool = False, avoid: str | None = None):
+        """reserve=True: segundo modelo da conta, usado se o principal falhar. Ele tem
+        nome próprio ("groq-reserva") porque o limite de uso do Groq é por modelo:
+        um 429 no principal não deve pausar a reserva. avoid: o modelo principal,
+        quando fixado em GROQ_MODEL, para a reserva não repetir o mesmo."""
         self._client = client
         self._headers = {"Authorization": f"Bearer {key}"}
         self._model = model
+        self._reserve, self._avoid = reserve, avoid
+        self._missing = False
+        self.name = "groq-reserva" if reserve else "groq"
+        self.label = DISPLAY.get(self.name, self.name)
 
     # Se nenhum nome tiver "versatile"/"instant" (o Groq renomeia modelos com o
     # tempo), escolhe por família, na ordem abaixo, em vez de desistir.
@@ -348,35 +356,58 @@ class GroqTranslator:
         return sorted(m["id"] for m in models if m.get("active", True) and not cls._SKIP.search(m.get("id", "")))
 
     @classmethod
-    def pick_model(cls, models: list[dict]) -> str | None:
+    def rank_models(cls, models: list[dict]) -> list[str]:
+        """Modelos de conversa do melhor para o pior: "versatile", "instant" e depois
+        as famílias conhecidas; dentro de cada grupo, o maior primeiro."""
         ids = cls.chat_models(models)
+
         def size(i: str) -> float:
             # Tamanho em bilhões de parâmetros ("gpt-oss-120b" -> 120). Na ordem
             # alfabética "20b" vem depois de "120b"; o maior costuma traduzir melhor.
             m = re.search(r"(\d+(?:\.\d+)?)b\b", i.lower())
             return float(m.group(1)) if m else 0.0
 
+        ranked: list[str] = []
         for kind in ("versatile", "instant", *cls._FAMILIES):
-            pool = [i for i in ids if kind in i.lower()]
-            if pool:
-                return max(pool, key=lambda i: (size(i), i))
-        return ids[0] if ids else None
+            pool = [i for i in ids if kind in i.lower() and i not in ranked]
+            ranked += sorted(pool, key=lambda i: (size(i), i), reverse=True)
+        return ranked + [i for i in ids if i not in ranked]
+
+    @classmethod
+    def pick_model(cls, models: list[dict]) -> str | None:
+        ranked = cls.rank_models(models)
+        return ranked[0] if ranked else None
+
+    @classmethod
+    def pick_reserve(cls, models: list[dict], avoid: str | None = None) -> str | None:
+        """O melhor modelo depois do principal (o fixado em avoid, ou o 1º do ranking).
+        No eval, o 2º do ranking (gpt-oss-20b) acertou tudo o que respondeu em < 1 s."""
+        ranked = cls.rank_models(models)
+        primary = avoid or (ranked[0] if ranked else None)
+        rest = [i for i in ranked if i != primary]
+        return rest[0] if rest else None
 
     async def model(self) -> str:
         if self._model:
             return self._model
+        if self._missing:  # já sabemos que não há reserva: falha rápido, sem nova chamada
+            raise TranslationError(f"{self.label}: sem segundo modelo", reason="sem modelo reserva")
         try:
             resp = await self._client.get(f"{self.BASE}/models", headers=self._headers)
             resp.raise_for_status()
             models = resp.json().get("data", [])
-            chosen = self.pick_model(models)
         except (httpx.HTTPError, ValueError) as exc:
-            raise provider_error("Groq (listar modelos)", exc) from exc
-        # Nomes de modelos não são sensíveis; registrá-los permite fixar um em GROQ_MODEL
-        log.info("Groq: modelos de conversa disponíveis: %s", ", ".join(self.chat_models(models)) or "nenhum")
+            raise provider_error(f"{self.label} (listar modelos)", exc) from exc
+        chosen = self.pick_reserve(models, self._avoid) if self._reserve else self.pick_model(models)
+        if not self._reserve:
+            # Nomes de modelos não são sensíveis; registrá-los permite fixar um em GROQ_MODEL
+            log.info("Groq: modelos de conversa disponíveis: %s", ", ".join(self.chat_models(models)) or "nenhum")
         if not chosen:
+            if self._reserve:
+                self._missing = True
+                raise TranslationError(f"{self.label}: sem segundo modelo", reason="sem modelo reserva")
             raise TranslationError("Groq: nenhum modelo encontrado; defina GROQ_MODEL", reason="sem modelo disponível")
-        log.info("Groq: usando o modelo %s", chosen)
+        log.info("%s: usando o modelo %s", self.label, chosen)
         self._model = chosen
         return chosen
 
@@ -399,13 +430,13 @@ class GroqTranslator:
             resp.raise_for_status()
             raw = resp.json()["choices"][0]["message"]["content"]
         except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
-            raise provider_error("Groq", exc) from exc
+            raise provider_error(self.label, exc) from exc
         finally:
-            log.info("Groq: %s em %.1f s", model, time.perf_counter() - started)
+            log.info("%s: %s em %.1f s", self.label, model, time.perf_counter() - started)
         return parse_llm_answer(self.name, text, raw)
 
 
-DISPLAY = {"groq": "Groq", "gemini": "Gemini", "mymemory": "MyMemory"}
+DISPLAY = {"groq": "Groq", "groq-reserva": "Groq (reserva)", "gemini": "Gemini", "mymemory": "MyMemory"}
 
 
 class FallbackTranslator:

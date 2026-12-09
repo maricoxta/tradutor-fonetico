@@ -160,11 +160,17 @@ def client_ip(request: Request) -> str:
 
 def build_translator(client: httpx.AsyncClient) -> Translator:
     """Monta a cadeia de provedores conforme as chaves configuradas:
-    Groq -> Gemini -> MyMemory (a MyMemory está sempre no fim, como reserva)."""
+    Groq -> Groq (2º modelo) -> Gemini -> MyMemory (a MyMemory está sempre no fim)."""
     chain: list[Translator] = []
 
     if groq_key := os.getenv("GROQ_API_KEY", "").strip():
-        chain.append(GroqTranslator(client, groq_key, os.getenv("GROQ_MODEL", "").strip() or None))
+        primary = os.getenv("GROQ_MODEL", "").strip() or None
+        chain.append(GroqTranslator(client, groq_key, primary))
+        # Reserva: um 2º modelo do Groq antes do Gemini. No eval, o Gemini levou de 5 a
+        # 13 s; o 2º modelo do Groq, menos de 1 s. GROQ_FALLBACK_MODEL=off desliga.
+        reserve = os.getenv("GROQ_FALLBACK_MODEL", "").strip()
+        if reserve.lower() != "off":
+            chain.append(GroqTranslator(client, groq_key, reserve or None, reserve=True, avoid=primary))
 
     if gemini_key := os.getenv("GEMINI_API_KEY", "").strip():
         chain.append(GeminiTranslator(client, gemini_key, os.getenv("GEMINI_MODEL", "").strip() or None))

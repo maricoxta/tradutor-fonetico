@@ -129,3 +129,16 @@ def test_response_reports_timing_and_skipped(client):
     data = client.post("/api/translate", json={"text": "Oi"}).json()
     assert data["server_ms"] >= 0 and data["cached"] is False
     assert data["skipped"] == ["Groq: limite de uso atingido"]
+
+
+def test_chain_order_with_groq_reserve(monkeypatch):
+    import httpx
+    from app.main import build_translator
+
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.delenv("GROQ_FALLBACK_MODEL", raising=False)
+    names = lambda t: [p.name for p in t._inner._translators]
+    assert names(build_translator(httpx.AsyncClient())) == ["groq", "groq-reserva", "gemini", "mymemory"]
+    monkeypatch.setenv("GROQ_FALLBACK_MODEL", "off")
+    assert names(build_translator(httpx.AsyncClient())) == ["groq", "gemini", "mymemory"]

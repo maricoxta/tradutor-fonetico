@@ -435,3 +435,60 @@ def test_groq_pick_model_by_family_when_names_change():
     assert GroqTranslator.pick_model([{"id": "qwen/qwen4-32b"}, {"id": "openai/gpt-oss-120b"}]) == "openai/gpt-oss-120b"
     assert GroqTranslator.pick_model([{"id": "novo-modelo-x"}]) == "novo-modelo-x"
     assert GroqTranslator.pick_model([{"id": "whisper-large-v4"}]) is None
+
+
+# ---------- Groq: modelo reserva ----------
+
+ACCOUNT = [{"id": i} for i in ("allam-2-7b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")]
+
+
+def test_groq_reserve_is_second_best_and_avoids_fixed_primary():
+    assert GroqTranslator.rank_models(ACCOUNT)[:2] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert GroqTranslator.pick_reserve(ACCOUNT) == "openai/gpt-oss-20b"
+    # Principal fixado em GROQ_MODEL: a reserva é o melhor dos outros
+    assert GroqTranslator.pick_reserve(ACCOUNT, avoid="openai/gpt-oss-20b") == "openai/gpt-oss-120b"
+    assert GroqTranslator.pick_reserve([{"id": "openai/gpt-oss-120b"}]) is None
+
+
+def test_groq_reserve_without_second_model_fails_fast():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"data": [{"id": "openai/gpt-oss-120b"}]})
+
+    async def go():
+        async with client_with(handler) as client:
+            reserve = GroqTranslator(client, "k", reserve=True)
+            for _ in range(2):
+                with pytest.raises(TranslationError) as info:
+                    await reserve.translate("oi")
+                assert info.value.reason == "sem modelo reserva"
+    run(go())
+    assert calls == ["/openai/v1/models"]  # a 2ª tentativa nem chama a API
+
+
+def test_429_on_primary_groq_model_does_not_pause_the_reserve():
+    used = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": ACCOUNT})
+        model = json.loads(request.content)["model"]
+        used.append(model)
+        if model == "openai/gpt-oss-120b":
+            return httpx.Response(429, headers={"retry-after": "60"})
+        answer = {"translation": "good morning", "pairs": [["bom dia", "good morning"]]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    async def go():
+        async with client_with(handler) as client:
+            chain = FallbackTranslator(GroqTranslator(client, "k"), GroqTranslator(client, "k", reserve=True))
+            first = await chain.translate("bom dia")
+            second = await chain.translate("bom dia")
+        return first, second
+    first, second = run(go())
+    assert first.provider == second.provider == "groq-reserva"
+    assert first.skipped == ["Groq: limite de uso atingido"]
+    assert second.skipped[0].startswith("Groq: em pausa")  # só o principal ficou em pausa
+    assert used == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]

@@ -20,8 +20,9 @@ flowchart LR
     U[Navegador<br/>texto ou voz] -->|página| CDN[CDN da Vercel<br/>index.html]
     U -->|POST /api/translate| A[FastAPI<br/>função serverless]
     A --> C{Cache LRU}
-    C -->|miss| GQ[Groq<br/>tradução + alinhamento]
-    GQ -. falhou ou sem chave .-> G[Gemini API]
+    C -->|miss| GQ[Groq · gpt-oss-120b<br/>tradução + alinhamento]
+    GQ -. falhou .-> GR[Groq · 2º modelo<br/>gpt-oss-20b]
+    GR -. falhou ou sem chave .-> G[Gemini API]
     G -. falhou ou sem chave .-> MM[MyMemory<br/>reserva sem chave]
     A --> P[Fonética offline<br/>CMUdict → sílabas → IPA + aportuguesado]
     A -->|JSON| U
@@ -63,6 +64,7 @@ Resultado (dez/2026):
 O que os dados mostraram:
 
 - **O modelo em produção (gpt-oss-120b) foi o único sem nenhuma falha**, com latência baixa e estável. A escolha deixou de ser intuição.
+- **A reserva mudou por causa do eval.** O Gemini, que era a 2ª opção, levou de 5 a 13 s; o gpt-oss-20b acertou tudo o que respondeu em menos de 1 s. Ele virou a reserva antes do Gemini, com nome próprio na cadeia: o limite de uso do Groq é por modelo, então um `429` no principal não pausa a reserva.
 - **Qualidade e confiabilidade são métricas diferentes.** Os três seguintes traduziram certo tudo o que responderam; perderam pontos por erro de infraestrutura: limite de uso (qwen, que esperou 40 s em retentativas), resposta JSON inválida (gpt-oss-20b) e indisponibilidade (Gemini). Num tradutor ao vivo, a pior latência importa tanto quanto a média.
 - **A instrução pesa mais que o tamanho do modelo.** Antes da instrução pedir tradução idiomática, o próprio gpt-oss-120b traduzia "hoje não estou disposta" como "today I'm not willing"; depois, todos os modelos razoáveis acertaram.
 - **A régua também erra.** Na primeira execução, "I've got this" (para "pode deixar que eu resolvo") e "didn't go well" (para "deu ruim") contaram como erro, mas são traduções corretas. Corrigi a régua e recalculei as notas **sobre as mesmas respostas**, sem rodar de novo, para não misturar a mudança da régua com a variação natural do modelo.
@@ -141,6 +143,7 @@ uv add nome-do-pacote         # ou: uv lock --upgrade-package nome-do-pacote
 |---|---|---|
 | `GROQ_API_KEY` | recomendada | Chave gratuita do [Groq](https://console.groq.com/keys). Provedor principal (o mais rápido). |
 | `GROQ_MODEL` | não | Nome exato do modelo. Vazio = escolha automática (ver "Modelo descoberto"). |
+| `GROQ_FALLBACK_MODEL` | não | Modelo reserva do Groq, tentado antes do Gemini. Vazio = o 2º melhor da conta; `off` desliga. |
 | `GEMINI_API_KEY` | não | Chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey). Reserva do Groq. |
 | `GEMINI_MODEL` | não | Nome exato do modelo. Vazio = escolha automática de um "flash" estável. |
 | `MYMEMORY_EMAIL` | não | E-mail enviado à MyMemory para ter cota própria (50 mil caracteres/dia). Útil rodando localmente. |

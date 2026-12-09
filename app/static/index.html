@@ -235,7 +235,7 @@ function setStale(on){
   if(on&&last)$('note').textContent=`A tradução acima é do texto anterior ("${last.source}").`;
 }
 
-const PROV={groq:'Groq',gemini:'Gemini',mymemory:'MyMemory'};
+const PROV={groq:'Groq','groq-reserva':'Groq (reserva)',gemini:'Gemini',mymemory:'MyMemory'};
 const secs=ms=>(ms/1000).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' s';
 function showDiag(r,totalMs){
   // diagnóstico: quem traduziu e onde o tempo foi gasto (servidor x caminho até ele)
