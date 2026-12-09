@@ -228,10 +228,14 @@ function render(r){
   if(!tb.children.length)tb.innerHTML='<tr><td colspan="5" class="empty">Sem palavras para separar.</td></tr>';
 }
 
-function setStale(on){
-  // falhou: a tradução na tela é de um texto anterior, não do que está digitado
+function dim(on){
+  // esmaece a tradução na tela: ela é de um texto anterior ao que está na caixa
   document.querySelector('.entry').classList.toggle('stale',on);
   $('words').classList.toggle('stale',on);
+}
+function setStale(on){
+  // falhou: a tradução na tela é de um texto anterior, não do que está digitado
+  dim(on);
   if(on&&last)$('note').textContent=`A tradução acima é do texto anterior ("${last.source}").`;
 }
 
@@ -272,7 +276,10 @@ async function translate(text,retry=false,t0=performance.now()){
 function onInput(delay=1200){
   const v=src.value;$('count').textContent=`${v.length}/300`;
   clearTimeout(timer);
-  if(!v.trim()){if(ctrl)ctrl.abort();reqId++;setStatus('Pronto');return}
+  // caixa vazia (ex.: "Limpar"): some a tradução antiga, em vez de ficar na tela
+  if(!v.trim()){if(ctrl)ctrl.abort();reqId++;last=null;resetEntry();setStatus('Pronto');return}
+  // digitando algo novo: a tradução anterior fica esmaecida até chegar a nova
+  dim(!!last&&last.source!==v.trim());
   setStatus('Digitando…');
   timer=setTimeout(()=>translate(v),delay);
 }
