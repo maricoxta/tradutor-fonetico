@@ -47,11 +47,11 @@ flowchart LR
 
 ## Avaliação da tradução (eval)
 
-Trocar de modelo ou mexer na instrução olhando uma frase por vez é palpite. Por isso o projeto tem um eval: 17 frases coloquiais nos dois sentidos ("tô de boa", "pisou na bola", "break a leg"...) em [`evals/casos.json`](evals/casos.json). Cada frase traz as expressões que contam como acerto e as traduções literais que contam como erro ("stepped on the ball"). A régua é determinística, então cada nota é explicável e reproduzível; um "LLM juiz" avaliaria nuances, mas com nota variável e uma chamada extra por frase. Um teste garante que nenhuma frase do eval aparece na instrução do modelo, para ele não "colar" a resposta.
+Trocar de modelo ou mexer na instrução olhando uma frase por vez é palpite. Por isso o projeto tem um eval: 21 frases coloquiais nos dois sentidos ("tô de boa", "pisou na bola", "break a leg"...) em [`evals/casos.json`](evals/casos.json). Cada frase traz as expressões que contam como acerto e as traduções literais que contam como erro ("stepped on the ball"). A régua é determinística, então cada nota é explicável e reproduzível; um "LLM juiz" avaliaria nuances, mas com nota variável e uma chamada extra por frase. Um teste garante que nenhuma frase do eval aparece na instrução do modelo, para ele não "colar" a resposta.
 
 O eval roda no GitHub Actions, só quando acionado à mão (**Actions → Eval de tradução → Run workflow**), com as chaves nos *secrets* do repositório. Ele testa todos os modelos de conversa da conta do Groq e o Gemini.
 
-Resultado (dez/2026):
+Primeira rodada (dez/2026, 17 frases, todos os modelos da conta):
 
 | Modelo | Acertos | Qualidade (acertos/respondidas) | Latência mediana | Pior latência |
 |---|---|---|---|---|
@@ -67,7 +67,9 @@ O que os dados mostraram:
 - **A reserva mudou por causa do eval.** O Gemini, que era a 2ª opção, levou de 5 a 13 s; o gpt-oss-20b acertou tudo o que respondeu em menos de 1 s. Ele virou a reserva antes do Gemini, com nome próprio na cadeia: o limite de uso do Groq é por modelo, então um `429` no principal não pausa a reserva.
 - **Qualidade e confiabilidade são métricas diferentes.** Os três seguintes traduziram certo tudo o que responderam; perderam pontos por erro de infraestrutura: limite de uso (qwen, que esperou 40 s em retentativas), resposta JSON inválida (gpt-oss-20b) e indisponibilidade (Gemini). Num tradutor ao vivo, a pior latência importa tanto quanto a média.
 - **A instrução pesa mais que o tamanho do modelo.** Antes da instrução pedir tradução idiomática, o próprio gpt-oss-120b traduzia "hoje não estou disposta" como "today I'm not willing"; depois, todos os modelos razoáveis acertaram.
-- **A régua também erra.** Na primeira execução, "I've got this" (para "pode deixar que eu resolvo") e "didn't go well" (para "deu ruim") contaram como erro, mas são traduções corretas. Corrigi a régua e recalculei as notas **sobre as mesmas respostas**, sem rodar de novo, para não misturar a mudança da régua com a variação natural do modelo.
+- **Segunda rodada: casos vindos do uso real.** Usando o site, apareceram "you dropped the ball on me" (para "você pisou na bola comigo"; o natural é "you let me down") e "today I'm good". Esses casos entraram no eval *antes* de mexer na instrução, para medir o antes e o depois. A instrução ganhou regras gerais contra calques (estrutura do português traduzida ao pé da letra), sem citar frases do eval, e foi testada num branch antes de ir para produção. Nas mesmas 19 frases, o gpt-oss-120b foi de 16 para 18 acertos, sem piorar nenhuma; duas frases novas, nunca vistas antes ("você pode contar comigo", "amanhã eu tô livre"), passaram nos dois modelos, sinal de que as regras generalizam. "Pisou na bola comigo" continua errada: limitação conhecida.
+- **Uma execução é uma amostra.** Mesmo com temperatura 0, o mesmo modelo respondeu "Leave it to me" numa rodada e "You can leave it to me" na outra. Diferenças de 1 acerto entre rodadas estão dentro do ruído; o que vale é a tendência.
+- **A régua também erra.** Na primeira execução, "I've got this" (para "pode deixar que eu resolvo") e "didn't go well" (para "deu ruim") contaram como erro (depois, "é molezinha" também), mas são traduções corretas. Corrigi a régua e recalculei as notas **sobre as mesmas respostas**, sem rodar de novo, para não misturar a mudança da régua com a variação natural do modelo.
 
 ## Um pouco sobre APIs (o que acontece numa tradução)
 
