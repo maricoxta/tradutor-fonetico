@@ -4,7 +4,7 @@
 
 Traduz entre português e inglês, **nos dois sentidos, enquanto você digita ou fala**, e mostra como pronunciar o inglês. No modo inglês → português, você recebe a tradução e, logo abaixo, o seu texto em inglês com IPA, "como se lê" e a tabela palavra por palavra. A fonética é sempre do inglês, que é o idioma que se quer aprender a falar.
 
-![Tela do Tradutor Fonético traduzindo "Onde fica o banheiro?" com IPA, pronúncia aportuguesada e tabela palavra por palavra](docs/screenshot.png)
+![Tela do Tradutor Fonético traduzindo "eu faria isso dar certo" para "I would make this work", com IPA, pronúncia aportuguesada e o diagnóstico "Groq · servidor 1,1 s"](docs/screenshot.png)
 
 | Português | Inglês | IPA | Como se lê |
 |---|---|---|---|
